@@ -213,6 +213,25 @@ void ANLDrownedDirector::DebugAppear(int32 Index)
 	else AppearAtRandomCamera();
 }
 
+bool ANLDrownedDirector::RepelByLight(const FVector& From, const FVector& Direction, float Range, float HalfAngleDeg, const AActor* IgnoreActor)
+{
+	if ((State != ENLDrownedState::Watching && State != ENLDrownedState::Arriving) || !Drowned || !Drowned->IsShown()) return false;
+	const FVector Chest = Drowned->GetActorLocation() + FVector(0.f, 0.f, 40.f);
+	const FVector To = Chest - From;
+	const float Dist = To.Size();
+	if (Dist > Range) return false;
+	if (FVector::DotProduct(To / FMath::Max(Dist, 1.f), Direction.GetSafeNormal()) < FMath::Cos(FMath::DegreesToRadians(HalfAngleDeg))) return false;
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NLDrownedLamp), false, IgnoreActor);
+	Q.AddIgnoredActor(Drowned);
+	if (const APawn* P = UGameplayStatics::GetPlayerPawn(this, 0)) Q.AddIgnoredActor(P);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, From, Chest, ECC_Visibility, Q)) return false;
+	Drowned->FaceTowards(From);
+	UE_LOG(LogTemp, Log, TEXT("NLDrowned: repelled by a wall-switch lamp"));
+	StartFlinch();
+	return true;
+}
+
 bool ANLDrownedDirector::IsLitByPlayerFlashlight() const
 {
 	const ANLPlayerCharacter* Player = Cast<ANLPlayerCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));

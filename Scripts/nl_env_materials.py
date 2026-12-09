@@ -529,3 +529,7 @@ instance("MI_NL_Plastic", surf, {"BaseTex": "T_NL_Plaster_C", "NormalTex": "T_NL
 instance("MI_NL_JerryRed", surf, {"BaseTex": "T_NL_Metal_C", "NormalTex": "T_NL_Metal_N"}, {"Roughness": 0.4, "UVScale": 2.0, "NormalStrength": 0.6}, {"Tint": (3.2, 0.45, 0.35)})
 with open(os.path.join(unreal.Paths.project_saved_dir(), "NLMaterials.log"), "w", encoding="utf-8") as f:
     f.write("\n".join(LOG))
+
+# Duvar lamba anahtarı (Scripts/blender_wallswitch.py): mat siyah plastik + beyaz LED çizgisi (C++ yakar)
+surf_mi("MI_NL_SwitchBlack", "Plaster", 0.62, (0.035, 0.035, 0.037), uv=4.0, ns=0.15)
+instance("MI_NL_SwitchLed", glow, scalars={"Intensity": 0.4}, vectors={"Color": (1.0, 0.95, 0.85)})

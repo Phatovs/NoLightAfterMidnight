@@ -129,6 +129,8 @@ public:
 	UFUNCTION(Exec) void NLDebugCamUI();
 	// Lurker: belirir, kamera gözüne çevrilip 3 kez yakılır; sonra tekrar belirir ve süre dolunca saldırır
 	UFUNCTION(Exec) void NLDebugLurker();
+	// Duvar anahtarı: önüne gelip E ile basar; tuşun basılı hali, dışarıdaki lambanın yanışı ve tuşun geri dönüşü
+	UFUNCTION(Exec) void NLDebugWallSwitch();
 	// Test: artı ve odak (dibinde, yanında, boşlukta) arayüzlü ekran görüntüleri
 	UFUNCTION(Exec) void NLDebugFocusShots();
 	// Test: oyuncuyu bir yere koy ve bir yöne baktır (X Y Pitch Yaw), ardından ekran görüntüsü

@@ -729,6 +729,40 @@ def boat_step_off():
     return fade(y, 0.002, 0.2)
 
 
+def _switch_click(f_main, f_body, gain_tail):
+    # Duvar anahtarı: plastik tuşun sert "tık"ı + yay mekanizmasının kısa metalik çınlaması + kutunun boğuk gövdesi
+    sec = 0.22
+    n = int(SR * sec)
+    y = [0.0] * n
+    mix(y, click(f_main, 0.06, 0.004, 0.9), 0.0, 1.0)
+    mix(y, apply_env(bandpass(noise(0.03), 2500, 9000), env_exp(int(SR * 0.03), 0.0015)), 0.0, 0.9)
+    mix(y, apply_env(tone(0.08, f_body), env_exp(int(SR * 0.08), 0.012)), 0.002, 0.5)
+    mix(y, apply_env(tone(0.15, 5200), env_exp(int(SR * 0.15), 0.03)), 0.004, 0.06 * gain_tail)
+    return fade(y, 0.0005, 0.05)
+
+
+def wall_switch_on():
+    return _switch_click(3200, 180, 1.0)
+
+
+def wall_switch_off():
+    # Tuş yayla geri dönerken: biraz daha yüksek ve hafif tık
+    return _switch_click(3900, 230, 0.6)
+
+
+def lamp_buzz_loop():
+    # Güçlü projektör lambası yanarken: 100 Hz şebeke vızıltısı + harmonikler + hafif cızırtı
+    sec = 2.0
+    n = int(SR * (sec + 0.5))
+    y = [0.0] * n
+    for h, g in ((100, 0.5), (200, 0.3), (300, 0.18), (500, 0.08), (700, 0.05)):
+        mix(y, tone(sec + 0.5, h), 0.0, g)
+    hiss = bandpass(noise(sec + 0.5), 3000, 8000)
+    am = _slow_curve(len(hiss), 3.0, 0.3, 1.0, 7)
+    y = [v + 0.12 * s * a for v, s, a in zip(y, hiss, am)]
+    return _loopable(y, 0.5)
+
+
 def lurker_static_loop():
     # Lurker kamerada: elektrik cızırtısı (bozuk sinyal) - hışırtı + düzensiz çıtırtılar + 100 Hz vızıltı
     sec = 4.0
@@ -813,6 +847,9 @@ SOUNDS = {
     "glass_gust_hit": glass_gust_hit,
     "lurker_static_loop": lurker_static_loop,
     "lurker_burn": lurker_burn,
+    "wall_switch_on": wall_switch_on,
+    "wall_switch_off": wall_switch_off,
+    "lamp_buzz_loop": lamp_buzz_loop,
 }
 
 # Sadece bazı sesleri üretmek için: NL_SOUNDS=ad1,ad2 (boşsa hepsi). Diğer assetler yeniden içe aktarılmaz.

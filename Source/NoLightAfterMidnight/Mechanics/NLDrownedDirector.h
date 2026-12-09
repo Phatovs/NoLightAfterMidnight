@@ -100,6 +100,8 @@ public:
 	ANLDrowned* GetDrowned() const { return Drowned; }
 	// Test: hemen bir kamerada belir (Index < 0: rastgele)
 	void DebugAppear(int32 Index);
+	// Sabit bir ışık (ör. duvardaki anahtarın yaktığı dış lamba) Drowned'a vurursa kaçırır. Kaçırdıysa true.
+	bool RepelByLight(const FVector& From, const FVector& Direction, float Range, float HalfAngleDeg, const AActor* IgnoreActor);
 private:
 
 	void SetState(ENLDrownedState NewState, float Duration);

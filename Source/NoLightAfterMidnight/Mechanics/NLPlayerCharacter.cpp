@@ -40,6 +40,8 @@
 #include "NLSecurityCamera.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "NLLurker.h"
+#include "NLWallSwitch.h"
+#include "NLRepelLamp.h"
 #include "NLRunner.h"
 #include "NLSaboteur.h"
 #include "NLHideDoor.h"
@@ -3383,4 +3385,62 @@ void ANLPlayerCharacter::NLDebugLurker()
 	At(19.9f, [Shot]() { Shot(TEXT("107 attack")); });
 	At(20.4f, [Shot]() { Shot(TEXT("108 attack 2")); });
 	At(23.0f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugWallSwitch()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto Switch = [this]() -> ANLWallSwitch* { for (TActorIterator<ANLWallSwitch> It(GetWorld()); It; ++It) return *It; return nullptr; };
+	// Oyuncuyu bir noktaya koyup bir yere baktır
+	auto View = [this](const FVector& Eye, const FVector& Target)
+	{
+		const float EyeZ = FirstPersonCamera->GetComponentLocation().Z - GetActorLocation().Z;
+		SetActorLocation(Eye - FVector(0, 0, EyeZ), false, nullptr, ETeleportType::TeleportPhysics);
+		// Oyuncu ayakta göz yüksekliğinden aşağı inemez: bakış gerçek kameradan hesaplanır (bir sonraki karede de düzeltilir)
+		if (Controller) Controller->SetControlRotation((Target - FirstPersonCamera->GetComponentLocation()).Rotation());
+		TWeakObjectPtr<ANLPlayerCharacter> Weak(this);
+		FTimerHandle H;
+		GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Weak, Target]() { if (Weak.IsValid() && Weak->Controller) Weak->Controller->SetControlRotation((Target - Weak->FirstPersonCamera->GetComponentLocation()).Rotation()); }), 0.3f, false);
+	};
+	auto Shot = [this, Switch](const TCHAR* Name)
+	{
+		ANLWallSwitch* S = Switch();
+		ANLRepelLamp* L = S && S->GetLamps().Num() > 0 ? S->GetLamps()[0].Get() : nullptr;
+		UE_LOG(LogTemp, Log, TEXT("NLTest %s: phase=%d lampLit=%d"), Name, S ? int32(S->GetPhase()) : -1, L ? int32(L->IsLit()) : -1);
+		UE_LOG(LogTemp, Log, TEXT("NLTest   cam=%s rot=%s switch=%s bounds=%s focus=%s"), *FirstPersonCamera->GetComponentLocation().ToString(), *GetControlRotation().ToString(),
+			S ? *S->GetActorLocation().ToString() : TEXT("-"), S ? *S->GetComponentsBoundingBox().ToString() : TEXT("-"), FocusedActor.IsValid() ? *FocusedActor->GetName() : TEXT("none"));
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot showui"));
+	};
+	auto Front = [Switch](float Dist, float Up) { ANLWallSwitch* S = Switch(); return S ? S->GetActorLocation() + S->GetActorForwardVector() * Dist + FVector(0, 0, Up) : FVector::ZeroVector; };
+	auto Outside = [Switch]()
+	{
+		ANLWallSwitch* S = Switch();
+		ANLRepelLamp* L = S && S->GetLamps().Num() > 0 ? S->GetLamps()[0].Get() : nullptr;
+		return L ? L->GetActorLocation() + L->GetActorForwardVector() * 650.f + L->GetActorRightVector() * 250.f + FVector(0, 0, 40.f) : FVector::ZeroVector;
+	};
+
+	// 1) Anahtarın önünde (yakın plan)
+	At(1.0f, [View, Front]() { View(Front(50.f, 30.f), Front(0.f, 0.f)); });
+	At(2.6f, [Shot]() { Shot(TEXT("201 switch idle")); });
+	// 2) E ile bas: el uzanır, tuş aşağıda kalır
+	At(3.0f, [this]() { OnInteract(); });
+	At(3.6f, [Shot]() { Shot(TEXT("202 pressed (rocker held down)")); });
+	// 3) Dışarıdan lambaya bak: yanıyor
+	At(4.2f, [this, View, Outside, Switch]()
+	{
+		ANLWallSwitch* S = Switch();
+		ANLRepelLamp* L = S && S->GetLamps().Num() > 0 ? S->GetLamps()[0].Get() : nullptr;
+		if (L) View(Outside(), L->GetActorLocation());
+	});
+	At(4.7f, [Shot]() { Shot(TEXT("203 outside lamp lit")); });
+	At(6.6f, [Shot]() { Shot(TEXT("204 outside lamp off")); });
+	// 4) Tekrar anahtar: tuş geri döndü
+	At(7.0f, [View, Front]() { View(Front(50.f, 30.f), Front(0.f, 0.f)); });
+	At(7.8f, [Shot]() { Shot(TEXT("205 rocker returned")); });
+	At(9.0f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
 }

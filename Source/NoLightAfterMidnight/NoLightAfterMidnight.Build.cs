@@ -27,7 +27,7 @@ public class NoLightAfterMidnight : ModuleRules
 			"RHI"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "Landscape" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"NoLightAfterMidnight",

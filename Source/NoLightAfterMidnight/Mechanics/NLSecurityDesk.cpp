@@ -162,12 +162,14 @@ FTransform ANLSecurityDesk::GetSeatTransform() const
 void ANLSecurityDesk::OnPlayerSeated()
 {
 	bPlayerSeated = true;
+	RefreshFeed();
 	UGameplayStatics::PlaySoundAtLocation(this, SitDownSound, SeatPoint->GetComponentLocation());
 }
 
 void ANLSecurityDesk::OnPlayerLeft()
 {
 	bPlayerSeated = false;
+	RefreshFeed();
 }
 
 void ANLSecurityDesk::HandlePowerChanged(bool bHasPower)
@@ -201,6 +203,8 @@ void ANLSecurityDesk::RefreshFeed()
 		if (Cameras[i])
 		{
 			Cameras[i]->SetFeedActive(i == ActiveIndex && IsPowered(), FeedRenderTarget, MonitorMesh);
+			// Sadece oyuncunun masada izlediği kamera döndürülebilir; diğerleri ortaya döner
+			Cameras[i]->SetControlled(i == ActiveIndex && bPlayerSeated);
 		}
 	}
 }
@@ -215,4 +219,10 @@ FVector ANLSecurityDesk::GetSitPelvisLocation() const
 FVector ANLSecurityDesk::GetMonitorLocation() const
 {
 	return MonitorMesh->Bounds.Origin;
+}
+
+void ANLSecurityDesk::PanActiveCamera(float Direction, float DeltaSeconds)
+{
+	if (!IsPowered()) return;
+	if (ANLSecurityCamera* Cam = GetActiveCamera()) Cam->Pan(Direction, DeltaSeconds);
 }

@@ -38,6 +38,8 @@
 #include "Components/PointLightComponent.h"
 #include "NLDrowned.h"
 #include "NLSecurityCamera.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "NLLurker.h"
 #include "NLRunner.h"
 #include "NLSaboteur.h"
 #include "NLHideDoor.h"
@@ -169,14 +171,6 @@ ANLPlayerCharacter::ANLPlayerCharacter()
 	ExhaustedBreathAudio->bAutoActivate = false;
 	ExhaustedBreathAudio->bAllowSpatialization = false;
 
-	// Donma: buz tutarken gelen çıtırtı (2D)
-	FrostAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("FrostAudio"));
-	FrostAudio->SetupAttachment(GetCapsuleComponent());
-	FrostAudio->bAutoActivate = false;
-	FrostAudio->bAllowSpatialization = false;
-	NL_DEFAULT_SOUND(FrostCrackleLoop, "frost_crackle_loop");
-	NL_DEFAULT_SOUND(FrostCrackSound, "frost_crack");
-
 	bUseControllerRotationYaw = true;
 
 	// Varsayılan: arayüzü tamamen C++'ta kuran HUD. İsterseniz kendi WBP'nizi atayabilirsiniz.
@@ -198,7 +192,6 @@ void ANLPlayerCharacter::BeginPlay()
 	BodyRig->SetHeldCan(CarryCanPivot);
 	if (PantingLoop) PantingAudio->SetSound(PantingLoop);
 	if (ExhaustedBreathLoop) ExhaustedBreathAudio->SetSound(ExhaustedBreathLoop);
-	if (FrostCrackleLoop) FrostAudio->SetSound(FrostCrackleLoop);
 }
 
 void ANLPlayerCharacter::PossessedBy(AController* NewController)
@@ -237,8 +230,6 @@ void ANLPlayerCharacter::BuildInput()
 	InteractAction   = MakeAction(TEXT("IA_Interact"), false);
 	SpaceAction      = MakeAction(TEXT("IA_Space"), false);
 	FlashlightAction = MakeAction(TEXT("IA_Flashlight"), false);
-	CameraNextAction = MakeAction(TEXT("IA_CameraNext"), false);
-	CameraPrevAction = MakeAction(TEXT("IA_CameraPrev"), false);
 
 	// WASD -> 2D eksen: W=+Y, S=-Y, D=+X, A=-X
 	{
@@ -259,10 +250,6 @@ void ANLPlayerCharacter::BuildInput()
 	MappingContext->MapKey(InteractAction, EKeys::E);
 	MappingContext->MapKey(SpaceAction, EKeys::SpaceBar);
 	MappingContext->MapKey(FlashlightAction, EKeys::F);
-	MappingContext->MapKey(CameraNextAction, EKeys::Right);
-	MappingContext->MapKey(CameraNextAction, EKeys::D);
-	MappingContext->MapKey(CameraPrevAction, EKeys::Left);
-	MappingContext->MapKey(CameraPrevAction, EKeys::A);
 
 	// ESC (editörde ESC oyunu durdurur: P de çalışır) - oyun dururken de tetiklenir
 	PauseAction = MakeAction(TEXT("IA_Pause"), false);
@@ -278,15 +265,6 @@ void ANLPlayerCharacter::BuildInput()
 	DebugEndDayAction = MakeAction(TEXT("IA_DebugEndDay"), false);
 	MappingContext->MapKey(DebugEndDayAction, EKeys::F9);
 #endif
-
-	const FKey NumberKeys[8] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
-	                             EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight };
-	for (int32 i = 0; i < 8; ++i)
-	{
-		UInputAction* Sel = MakeAction(*FString::Printf(TEXT("IA_Cam%d"), i + 1), false);
-		CameraSelectActions.Add(Sel);
-		MappingContext->MapKey(Sel, NumberKeys[i]);
-	}
 }
 
 void ANLPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -317,12 +295,6 @@ void ANLPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	EIC->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnFlashlight);
 	EIC->BindAction(DropAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnDrop);
 	EIC->BindAction(PauseAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnPause);
-	EIC->BindAction(CameraNextAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnCameraNext);
-	EIC->BindAction(CameraPrevAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnCameraPrev);
-	for (UInputAction* Sel : CameraSelectActions)
-	{
-		EIC->BindAction(Sel, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnCameraSelect);
-	}
 	if (DebugEndDayAction)
 	{
 		EIC->BindAction(DebugEndDayAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnDebugEndDay);
@@ -410,27 +382,29 @@ void ANLPlayerCharacter::OnFlashlight()
 	if (Mode != ENLPlayerMode::Dead) Flashlight->Toggle();
 }
 
-void ANLPlayerCharacter::OnCameraNext()
+void ANLPlayerCharacter::UpdateMonitorCursor()
 {
-	if (Mode == ENLPlayerMode::Seated && CurrentDesk.IsValid()) CurrentDesk->NextCamera();
-}
-
-void ANLPlayerCharacter::OnCameraPrev()
-{
-	if (Mode == ENLPlayerMode::Seated && CurrentDesk.IsValid()) CurrentDesk->PreviousCamera();
-}
-
-void ANLPlayerCharacter::OnCameraSelect(const FInputActionInstance& Instance)
-{
-	if (Mode != ENLPlayerMode::Seated || !CurrentDesk.IsValid()) return;
-
-	const UInputAction* Source = Instance.GetSourceAction();
-	for (int32 i = 0; i < CameraSelectActions.Num(); ++i)
+	// Masada kamera ekranındayken fare imleci görünür: kamera haritasına tıklanır, ok tuşlarının üstünde durulur
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!PC) return;
+	const bool bWant = IsAtMonitor() && !PauseMenu;
+	if (bWant && (!bMonitorCursor || !PC->ShouldShowMouseCursor()))
 	{
-		if (CameraSelectActions[i].Get() == Source)
+		FInputModeGameAndUI InputMode;
+		// Odak oyun ekranında kalır: tıklamalar oyuna gider, kamera arayüzü her karede fareyi okur
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::LockAlways);
+		InputMode.SetHideCursorDuringCapture(false);
+		PC->SetInputMode(InputMode);
+		PC->SetShowMouseCursor(true);
+		bMonitorCursor = true;
+	}
+	else if (!bWant && bMonitorCursor)
+	{
+		bMonitorCursor = false;
+		if (!PauseMenu && Mode != ENLPlayerMode::UsingFuseBox)
 		{
-			CurrentDesk->SwitchToCamera(i);
-			return;
+			PC->SetInputMode(FInputModeGameOnly());
+			PC->SetShowMouseCursor(false);
 		}
 	}
 }
@@ -440,6 +414,7 @@ void ANLPlayerCharacter::OnCameraSelect(const FInputActionInstance& Instance)
 void ANLPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateMonitorCursor();
 
 	if (Mode == ENLPlayerMode::Walking && !IsBusy())
 	{
@@ -452,7 +427,6 @@ void ANLPlayerCharacter::Tick(float DeltaSeconds)
 	}
 
 	UpdateStamina(DeltaSeconds);
-	UpdateCold(DeltaSeconds);
 	// Ayarlar: görüş açısı
 	if (const UNLGameSubsystem* Sub = UNLGameSubsystem::Get(this))
 	{
@@ -560,7 +534,7 @@ FText ANLPlayerCharacter::GetCurrentInteractPrompt() const
 	switch (Mode)
 	{
 	case ENLPlayerMode::Seated:
-		return FText::FromString(TEXT("[SPACE] Light   [A/D] Camera   [1-8] Select camera   [E] Stand up"));
+		return FText::FromString(TEXT("[CLICK] Camera   [SPACE] Light   [E] Stand up"));
 	case ENLPlayerMode::Repairing:
 		if (const ANLGenerator* Gen = CurrentGenerator.Get()) return Gen->GetInteractPrompt(this);
 		return FText::GetEmpty();
@@ -2427,7 +2401,7 @@ void ANLPlayerCharacter::UpdateStamina(float DeltaSeconds)
 
 	if (Mode == ENLPlayerMode::Walking || Mode == ENLPlayerMode::HoldingDoor)
 	{
-		const float Target = (bSprinting ? SprintSpeed : WalkSpeed) * (bHasFuelCan ? CarryCanSpeedMultiplier : 1.f) * GetColdSpeedMultiplier();
+		const float Target = (bSprinting ? SprintSpeed : WalkSpeed) * (bHasFuelCan ? CarryCanSpeedMultiplier : 1.f);
 		UCharacterMovementComponent* Move = GetCharacterMovement();
 		Move->MaxWalkSpeed = FMath::FInterpTo(Move->MaxWalkSpeed, Target, DeltaSeconds, bSprinting ? 5.f : 3.f);
 	}
@@ -2479,19 +2453,17 @@ void ANLPlayerCharacter::UpdateStamina(float DeltaSeconds)
 
 	// İçe çekişte (nefesin başı) gri, verişte normale döner
 	const float Gray = ExhaustAlpha * FMath::SmoothStep(0.f, 1.f, 0.5f + 0.5f * FMath::Cos(2.f * PI * (ExhaustPhase - 0.18f)));
-	// Soğuk: renkler solar ve maviye kayar
-	const float Sat = FMath::Lerp(1.f, ExhaustedSaturation, Gray) * FMath::Lerp(1.f, 0.78f, ColdFx);
-	if (FMath::Abs(Sat - AppliedSaturation) > 0.003f || FMath::Abs(ColdFx - AppliedColdFx) > 0.003f)
+	const float Sat = FMath::Lerp(1.f, ExhaustedSaturation, Gray);
+	if (FMath::Abs(Sat - AppliedSaturation) > 0.003f)
 	{
 		AppliedSaturation = Sat;
-		AppliedColdFx = ColdFx;
 		FPostProcessSettings& PP = FirstPersonCamera->PostProcessSettings;
 		PP.bOverride_ColorSaturation = Sat < 0.999f;
 		PP.ColorSaturation = FVector4(Sat, Sat, Sat, 1.f);
 		// Gri anlarda hafif kararma da olsun ki fark belli olsun
+		PP.bOverride_ColorGain = Sat < 0.999f;
 		const float Gain = FMath::Lerp(1.f, 0.82f, Gray);
-		PP.bOverride_ColorGain = Sat < 0.999f || ColdFx > 0.001f;
-		PP.ColorGain = FVector4(Gain * (1.f - 0.08f * ColdFx), Gain * (1.f - 0.02f * ColdFx), Gain * (1.f + 0.05f * ColdFx), 1.f);
+		PP.ColorGain = FVector4(Gain, Gain, Gain, 1.f);
 		FirstPersonCamera->PostProcessBlendWeight = 1.f;
 	}
 }
@@ -3267,4 +3239,148 @@ void ANLPlayerCharacter::NLDebugLHViews()
 	At(T + 1.3f, [View]() { View(FVector(-60.f, 60.f, 200.f), FVector(150.f, -150.f, 20.f), TEXT("tower inside floor")); });
 	At(T + 2.1f, Shot);
 	At(T + 3.f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugCamUI()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto PCOf = [this]() { return Cast<APlayerController>(GetController()); };
+	auto Mouse = [PCOf](EInputEvent Ev)
+	{
+		APlayerController* PC = PCOf();
+		if (!PC || !GEngine || !GEngine->GameViewport) return;
+		FInputKeyEventArgs Args(GEngine->GameViewport->Viewport, IPlatformInputDeviceMapper::Get().GetDefaultInputDevice(), EKeys::LeftMouseButton, Ev, FPlatformTime::Cycles64());
+		PC->InputKey(Args);
+	};
+	// Ekran noktası: (sağdan/soldan, alttan) arayüz birimi; HUD varsayılanlarıyla aynı yerleşim
+	auto MoveTo = [this, PCOf](float FromRight, float FromBottom)
+	{
+		APlayerController* PC = PCOf();
+		if (!PC) return;
+		int32 VW = 0, VH = 0;
+		PC->GetViewportSize(VW, VH);
+		const float S = UWidgetLayoutLibrary::GetViewportScale(this);
+		PC->SetMouseLocation(int32(VW - FromRight * S), int32(VH - FromBottom * S));
+	};
+	auto Shot = [this](const TCHAR* Name)
+	{
+		ANLSecurityDesk* D = CurrentDesk.Get();
+		ANLSecurityCamera* C = D ? D->GetActiveCamera() : nullptr;
+		UE_LOG(LogTemp, Log, TEXT("NLTest %s: cam=%d yaw=%.1f"), Name, D ? D->GetActiveIndex() : -1, C ? C->GetPanYaw() : 0.f);
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot showui"));
+	};
+
+	At(1.2f, [this]()
+	{
+		for (TActorIterator<ANLSecurityDesk> It(GetWorld()); It; ++It)
+		{
+			const FTransform Seat = It->GetSeatTransform();
+			SetActorLocation(Seat.GetLocation() - Seat.GetRotation().GetForwardVector() * 60.f + FVector(0, 0, 20.f), false, nullptr, ETeleportType::TeleportPhysics);
+			SitAtDesk(*It);
+			break;
+		}
+	});
+	At(5.0f, [Shot]() { Shot(TEXT("91 camera screen")); });
+	// Harita: CAM03 kutusuna tıkla (harita 350x590 * 0.78, sağ alttan 200/80 içeride; CAM03 merkezi 245,46)
+	const float MapW = 350.f * 0.78f, MapH = 590.f * 0.78f;
+	At(5.6f, [MoveTo, MapW, MapH]() { MoveTo(200.f + MapW - 245.f * 0.78f, 80.f + MapH - 46.f * 0.78f); });
+	At(6.0f, [Mouse]() { Mouse(IE_Pressed); });
+	At(6.1f, [Mouse]() { Mouse(IE_Released); });
+	At(7.0f, [Shot]() { Shot(TEXT("92 clicked CAM03")); });
+	// Sağ ok: üstünde dur (tıklama yok)
+	At(7.4f, [this, MoveTo]()
+	{
+		int32 VW = 0, VH = 0;
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->GetViewportSize(VW, VH);
+		MoveTo(30.f + 30.f, VH * 0.5f / UWidgetLayoutLibrary::GetViewportScale(this));
+	});
+	At(8.4f, [Shot]() { Shot(TEXT("93 hovering right arrow")); });
+	At(10.4f, [Shot]() { Shot(TEXT("94 right arrow held 3s (at limit)")); });
+	At(10.6f, [this, MoveTo]()
+	{
+		int32 VW = 0, VH = 0;
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->GetViewportSize(VW, VH);
+		const float S = UWidgetLayoutLibrary::GetViewportScale(this);
+		MoveTo(VW / S - 30.f - 30.f, VH * 0.5f / S);
+	});
+	At(12.6f, [Shot]() { Shot(TEXT("95 hovering left arrow 2s")); });
+	At(13.0f, [MoveTo]() { MoveTo(800.f, 500.f); });
+	At(13.5f, [Shot]() { Shot(TEXT("96 mouse away")); });
+	At(14.5f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugLurker()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto Lurker = [this]() -> ANLLurker* { for (TActorIterator<ANLLurker> It(GetWorld()); It; ++It) return *It; return nullptr; };
+	auto Shot = [this, Lurker](const TCHAR* Name)
+	{
+		ANLLurker* L = Lurker();
+		ANLSecurityDesk* D = CurrentDesk.Get();
+		ANLSecurityCamera* C = D ? D->GetActiveCamera() : nullptr;
+		UE_LOG(LogTemp, Log, TEXT("NLTest %s: state=%d hits=%d lurkerCam=%d activeCam=%d yaw=%.1f interf=%.2f burn=%.2f"), Name,
+			L ? int32(L->GetState()) : -1, L ? L->GetHits() : -1, L ? L->GetCameraIndex() : -1, D ? D->GetActiveIndex() : -1,
+			C ? C->GetPanYaw() : 0.f, C ? C->GetInterference() : 0.f, C ? C->GetBurnProgress() : 0.f);
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot showui"));
+	};
+
+	At(1.2f, [this]()
+	{
+		for (TActorIterator<ANLSecurityDesk> It(GetWorld()); It; ++It)
+		{
+			const FTransform Seat = It->GetSeatTransform();
+			SetActorLocation(Seat.GetLocation() - Seat.GetRotation().GetForwardVector() * 60.f + FVector(0, 0, 20.f), false, nullptr, ETeleportType::TeleportPhysics);
+			SitAtDesk(*It);
+			break;
+		}
+	});
+	// 1) Aktif kamerada köşede belirir: görüş kenarında hafif parazit
+	At(5.0f, [Lurker]() { if (ANLLurker* L = Lurker()) L->AppearNow(0); });
+	At(5.6f, [Shot]() { Shot(TEXT("101 lurker at the corner (edge static)")); });
+
+	// 2) Kamera her seferinde gözüne çevrilir (gerekirse onun kamerasına geçilir), yavaşça
+	static FTimerHandle AimLoop;
+	static int32 LastHits = 0;
+	static float SlowUntil = 0.f;
+	LastHits = 0;
+	At(6.2f, [this, &TM, Lurker, Shot]()
+	{
+		GetWorldTimerManager().SetTimer(AimLoop, FTimerDelegate::CreateWeakLambda(this, [this, Lurker, Shot]()
+		{
+			ANLLurker* L = Lurker();
+			ANLSecurityDesk* D = CurrentDesk.Get();
+			if (!L || !D) return;
+			if (L->GetHits() != LastHits)
+			{
+				LastHits = L->GetHits();
+				Shot(*FString::Printf(TEXT("10%d eye burned"), 1 + LastHits));
+			}
+			if (L->GetState() != ENLLurkerState::Present) return;
+			if (D->GetActiveIndex() != L->GetCameraIndex()) { D->SwitchToCamera(L->GetCameraIndex()); return; }
+			ANLSecurityCamera* C = D->GetActiveCamera();
+			if (!C) return;
+			const FTransform V = C->GetViewTransform();
+			const float DYaw = FRotator::NormalizeAxis((L->GetEyeLocation() - V.GetLocation()).Rotation().Yaw - V.Rotator().Yaw);
+			if (FMath::Abs(DYaw) > 0.3f) D->PanActiveCamera(FMath::Sign(DYaw), FMath::Min(0.05f, FMath::Abs(DYaw) / 30.f));
+		}), 0.05f, true);
+	});
+	At(6.9f, [Shot]() { Shot(TEXT("102 turning toward it (more static)")); });
+
+	// 3) Tekrar belirir; süresi dolunca saldırır
+	At(17.0f, [this]() { GetWorldTimerManager().ClearTimer(AimLoop); });
+	At(17.2f, [Lurker]() { if (ANLLurker* L = Lurker()) { L->AppearNow(1); L->DebugSetTimeLeft(2.5f); } });
+	At(18.0f, [Shot]() { Shot(TEXT("106 appeared again, not chased away")); });
+	At(19.9f, [Shot]() { Shot(TEXT("107 attack")); });
+	At(20.4f, [Shot]() { Shot(TEXT("108 attack 2")); });
+	At(23.0f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
 }

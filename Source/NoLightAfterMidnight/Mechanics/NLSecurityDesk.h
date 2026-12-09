@@ -28,6 +28,9 @@ class NOLIGHTAFTERMIDNIGHT_API ANLSecurityDesk : public AActor, public INLIntera
 	GENERATED_BODY()
 
 public:
+	// Kamera ekranındaki haritada yer alan kamera sayısı (CAM01..CAM05)
+	static constexpr int32 MapCameraCount = 5;
+
 	ANLSecurityDesk();
 
 	virtual void Interact(ANLPlayerCharacter* Player) override;
@@ -36,6 +39,8 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "NL|Desk") void SwitchToCamera(int32 Index);
 	UFUNCTION(BlueprintCallable, Category = "NL|Desk") void NextCamera();
 	UFUNCTION(BlueprintCallable, Category = "NL|Desk") void PreviousCamera();
+	// Kamera ekranındaki sağ/sol ok: aktif kamerayı döndürür (Direction -1 sol, +1 sağ)
+	UFUNCTION(BlueprintCallable, Category = "NL|Desk") void PanActiveCamera(float Direction, float DeltaSeconds);
 
 	// SPACE: aktif kameranın altındaki ışığı yakar
 	UFUNCTION(BlueprintCallable, Category = "NL|Desk") bool FlashActiveCamera();
@@ -78,7 +83,7 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UAudioComponent> MonitorAudio;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UNLPowerConsumerComponent> PowerConsumer;
 
-	// Sahnedeki 8 kamerayı sırayla buraya ekleyin (Cam01..Cam08)
+	// Sahnedeki 5 kamerayı sırayla buraya ekleyin (CAM 01..CAM 05; kamera haritasındaki sırayla)
 	UPROPERTY(EditInstanceOnly, Category = "NL|Desk") TArray<TObjectPtr<ANLSecurityCamera>> Cameras;
 
 	// Boş bırakılırsa oyun başında otomatik oluşturulur

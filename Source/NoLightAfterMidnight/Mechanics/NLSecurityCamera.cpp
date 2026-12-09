@@ -1,4 +1,5 @@
 #include "NLSecurityCamera.h"
+#include "NLEnvKit.h"
 #include "NLDefaults.h"
 #include "NLPowerConsumerComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
@@ -7,6 +8,7 @@
 #include "Components/ArrowComponent.h"
 #include "Engine/TextureRenderTarget2D.h"
 #include "Kismet/GameplayStatics.h"
+#include "Components/AudioComponent.h"
 #include "Camera/PlayerCameraManager.h"
 
 ANLSecurityCamera::ANLSecurityCamera()
@@ -23,6 +25,8 @@ ANLSecurityCamera::ANLSecurityCamera()
 	CameraMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CameraMesh"));
 	CameraMesh->SetupAttachment(Root);
 	CameraMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	// Meshy güvenlik kamerası modeli (mercek +X, orijin merceğin önü); yoksa level'deki mesh kalır
+	NL_KIT_MESH(CameraMesh, "SM_NL_SecurityCam");
 
 	SceneCapture = CreateDefaultSubobject<USceneCaptureComponent2D>(TEXT("SceneCapture"));
 	SceneCapture->SetupAttachment(Root);
@@ -49,6 +53,10 @@ ANLSecurityCamera::ANLSecurityCamera()
 	DrownedSpawnPoint->SetRelativeRotation(FRotator(0.f, 180.f, 0.f)); // kameraya bakar
 	DrownedSpawnPoint->ArrowColor = FColor::Red;
 
+	PanAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("PanAudio"));
+	PanAudio->SetupAttachment(Root);
+	PanAudio->bAutoActivate = false;
+
 	PowerConsumer = CreateDefaultSubobject<UNLPowerConsumerComponent>(TEXT("PowerConsumer"));
 }
 
@@ -58,6 +66,14 @@ void ANLSecurityCamera::BeginPlay()
 	Super::BeginPlay();
 	ApplyCCTVLook();
 	HandlePowerChanged(PowerConsumer->IsPowered());
+
+	// Dönen parçalar: gövde, görüntü ve ışık birlikte döner (boğulmuşun çıkış noktası sabit kalır)
+	PanBase.Reset();
+	for (USceneComponent* C : { static_cast<USceneComponent*>(CameraMesh), static_cast<USceneComponent*>(SceneCapture), static_cast<USceneComponent*>(DefenseLight) })
+	{
+		if (C) PanBase.Emplace(C, C->GetRelativeTransform());
+	}
+	if (PanMotorLoop) PanAudio->SetSound(PanMotorLoop);
 }
 
 void ANLSecurityCamera::ApplyCCTVLook()
@@ -105,6 +121,31 @@ void ANLSecurityCamera::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	TickFeed(DeltaSeconds);
+
+	// Kontrol bırakıldıysa (başka kameraya geçildi / oyuncu kalktı) kendiliğinden ortaya döner
+	if (!bControlled && !FMath::IsNearlyZero(PanYaw))
+	{
+		const float Step = ReturnSpeed * DeltaSeconds;
+		PanYaw = FMath::Abs(PanYaw) <= Step ? 0.f : PanYaw - FMath::Sign(PanYaw) * Step;
+		ApplyPan();
+		if (bFeedActive && PowerConsumer->IsPowered()) SceneCapture->CaptureScene();
+	}
+
+	// Parazit: yazan yoksa hızla söner; yanma efekti süresi
+	Interference = FMath::FInterpTo(Interference, InterferenceTarget, DeltaSeconds, InterferenceTarget > Interference ? 6.f : 4.f);
+	InterferenceTarget = 0.f;
+	if (BurnElapsed >= 0.f)
+	{
+		BurnElapsed += DeltaSeconds;
+		if (BurnElapsed > BurnDuration) BurnElapsed = -1.f;
+	}
+
+	// Ok bırakılınca motor sesi durur
+	if (PanActiveTimer > 0.f)
+	{
+		PanActiveTimer -= DeltaSeconds;
+		if (PanActiveTimer <= 0.f && PanAudio->IsPlaying()) PanAudio->Stop();
+	}
 
 	if (CooldownRemaining > 0.f)
 	{
@@ -207,4 +248,52 @@ void ANLSecurityCamera::HandlePowerChanged(bool bHasPower)
 		DefenseLight->SetIntensity(0.f);
 	}
 	if (bFeedActive && bHasPower) SceneCapture->CaptureScene();
+}
+
+void ANLSecurityCamera::Pan(float Direction, float DeltaSeconds)
+{
+	if (FMath::IsNearlyZero(Direction) || !PowerConsumer->IsPowered()) return;
+	const float NewYaw = FMath::Clamp(PanYaw + FMath::Sign(Direction) * PanSpeed * DeltaSeconds, -PanLimit, PanLimit);
+	if (FMath::IsNearlyEqual(NewYaw, PanYaw)) return;   // sınıra dayandı
+	PanYaw = NewYaw;
+	ApplyPan();
+	PanActiveTimer = 0.1f;
+	if (PanMotorLoop && !PanAudio->IsPlaying()) PanAudio->Play();
+	if (bFeedActive) SceneCapture->CaptureScene();
+}
+
+void ANLSecurityCamera::ApplyPan()
+{
+	const FQuat Yaw(FVector::UpVector, FMath::DegreesToRadians(PanYaw));
+	for (const TPair<TWeakObjectPtr<USceneComponent>, FTransform>& P : PanBase)
+	{
+		if (USceneComponent* C = P.Key.Get())
+		{
+			C->SetRelativeLocationAndRotation(Yaw.RotateVector(P.Value.GetLocation()), Yaw * P.Value.GetRotation());
+		}
+	}
+}
+
+FTransform ANLSecurityCamera::GetViewTransform() const
+{
+	return SceneCapture->GetComponentTransform();
+}
+
+float ANLSecurityCamera::GetViewFOV() const
+{
+	return SceneCapture->FOVAngle;
+}
+
+FRotator ANLSecurityCamera::GetBaseViewRotation() const
+{
+	for (const TPair<TWeakObjectPtr<USceneComponent>, FTransform>& P : PanBase)
+	{
+		if (P.Key.Get() == SceneCapture) return (FQuat(GetActorQuat()) * P.Value.GetRotation()).Rotator();
+	}
+	return SceneCapture->GetComponentRotation();
+}
+
+bool ANLSecurityCamera::IsPowered() const
+{
+	return PowerConsumer && PowerConsumer->IsPowered();
 }

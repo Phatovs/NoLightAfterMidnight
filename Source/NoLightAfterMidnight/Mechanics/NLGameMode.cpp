@@ -10,6 +10,7 @@
 #include "NLGuideLanterns.h"
 #include "NLGameSubsystem.h"
 #include "NLSecurityDesk.h"
+#include "NLShowcaseSign.h"
 #include "Components/AudioComponent.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
@@ -132,7 +133,8 @@ void ANLGameMode::StartDay(int32 Day)
 	UE_LOG(LogTemp, Log, TEXT("NLGame: DAY %d started (%.0f s long)"), CurrentDay, DayLengthSeconds);
 	OnDayStarted.Broadcast(CurrentDay);
 	// Kayıt: her gece başında (otomatik testler kaydı ezmesin)
-	if (!FCString::Stristr(FCommandLine::Get(), TEXT("ExecCmds=")))
+	// Mekanik vitrini (tabelalı level) de kaydı ezmesin
+	if (!FCString::Stristr(FCommandLine::Get(), TEXT("ExecCmds=")) && !TActorIterator<ANLShowcaseSign>(GetWorld()))
 	{
 		if (UNLGameSubsystem* Sub = UNLGameSubsystem::Get(this)) Sub->SaveProgress(CurrentDay, UGameplayStatics::GetCurrentLevelName(this));
 	}
@@ -197,20 +199,6 @@ void ANLGameMode::RequestRunnerChase(ANLPlayerCharacter* Target)
 			return;
 		}
 	}
-}
-
-bool ANLGameMode::RequestColdRunner(ANLPlayerCharacter* Target)
-{
-	if (!Target || bGameOver) return false;
-	ANLRunner* Free = nullptr;
-	for (TActorIterator<ANLRunner> It(GetWorld()); It; ++It)
-	{
-		if (It->IsChasing()) return true;   // zaten biri geliyor
-		if (!Free) Free = *It;
-	}
-	if (!Free) return false;
-	Free->PrepareColdHunt(Target, ColdRunnerDelay, 1500.f, 2800.f);
-	return true;
 }
 
 void ANLGameMode::NLDebugRunner()

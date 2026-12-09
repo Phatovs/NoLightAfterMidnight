@@ -6,8 +6,8 @@ import unreal
 LEVEL = os.environ.get("NL_LEVEL", "/Game/AdaBlockout_YeniV2")
 out_path = os.path.join(unreal.Paths.project_saved_dir(), "level_dump_" + LEVEL.split("/")[-1] + ".txt")
 
-unreal.EditorLoadingAndSavingUtils.load_map(LEVEL)
-actors = unreal.EditorLevelLibrary.get_all_level_actors()
+unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).load_level(LEVEL)
+actors = unreal.get_editor_subsystem(unreal.EditorActorSubsystem).get_all_level_actors()
 lines = []
 for a in actors:
     try:
@@ -24,7 +24,7 @@ for a in actors:
     lines.append("%s | %s | loc=(%.0f,%.0f,%.0f) yaw=%.0f | ext=(%.0f,%.0f,%.0f)%s" % (
         a.get_class().get_name(), a.get_actor_label(), loc.x, loc.y, loc.z, rot.yaw, ext.x, ext.y, ext.z, extra[:200]))
 lines.sort()
-ws = unreal.EditorLevelLibrary.get_editor_world().get_world_settings()
+ws = unreal.get_editor_subsystem(unreal.UnrealEditorSubsystem).get_editor_world().get_world_settings()
 lines.insert(0, "GameMode override: %s" % ws.get_editor_property("default_game_mode"))
 with open(out_path, "w", encoding="utf-8") as f:
     f.write("\n".join(lines))

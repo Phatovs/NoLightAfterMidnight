@@ -34,9 +34,9 @@ void UNLHUDWidget::BuildDiagPanel(UCanvasPanel* Root)
 	using namespace NLDiag;
 	DiagPanel = WidgetTree->ConstructWidget<UCanvasPanel>(UCanvasPanel::StaticClass(), TEXT("DiagPanel"));
 	UCanvasPanelSlot* S = Root->AddChildToCanvas(DiagPanel);
-	S->SetAnchors(FAnchors(0.f, 0.5f));
-	S->SetAlignment(FVector2D(0.f, 0.5f));
-	S->SetPosition(FVector2D(40.f, 10.f));
+	S->SetAnchors(FAnchors(0.f, 0.f));   // sol üst (sol ortada kamera dönme oku var)
+	S->SetAlignment(FVector2D(0.f, 0.f));
+	S->SetPosition(FVector2D(40.f, 34.f));
 	S->SetSize(FVector2D(DiagWidth, 250.f));
 
 	MakeRect(DiagPanel, TEXT("DiagBg"), FVector2D(0, 0), FVector2D(DiagWidth, 250.f), FLinearColor(0.f, 0.f, 0.f, 0.62f));

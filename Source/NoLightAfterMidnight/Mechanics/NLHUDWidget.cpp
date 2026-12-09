@@ -154,7 +154,6 @@ void UNLHUDWidget::BuildDefaultLayout()
 	}
 	FuelCanText = MakeText(Root, TEXT("FuelCanText"), TEXT("Carrying fuel can"), 16, FVector2D(0, 1), FVector2D(0, 1), FVector2D(40, -60), Dim);
 	BuildStaminaGauge(Root);
-	BuildColdOverlay(Root);
 	FlashlightBar = MakeBar(Root, TEXT("FlashlightBar"), FVector2D(0, 1), FVector2D(0, 1), FVector2D(40, -34), FVector2D(160, 12), FLinearColor(1.f, 0.85f, 0.4f));
 
 	// ---- Tamir mini oyunu ----
@@ -414,7 +413,12 @@ void UNLHUDWidget::BuildCameraLayout(UCanvasPanel* Root)
 	FeedTimestampText->SetFont(CCTVFont(30));
 
 	// --- Alt orta: kontroller ---
-	UTextBlock* Help = MakeText(Cam, TEXT("CamHelp"), TEXT("[A/D] CAMERA  [1-8] SELECT  [SPACE] LIGHT  [E] STAND UP"), 13,
+	BuildBurnOverlay(Cam);
+	BuildCameraMap(Cam);
+	// Aktif kameranın adı haritanın başlığında; sol üstteki eski ad gizli
+	SetShown(CameraNameText, false);
+
+	UTextBlock* Help = MakeText(Cam, TEXT("CamHelp"), TEXT("[CLICK MAP] CAMERA  [HOLD MOUSE ON ARROW] TURN  [SPACE] LIGHT  [E] STAND UP"), 13,
 		FVector2D(0.5f, 1), FVector2D(0.5f, 1), FVector2D(0, -34), FLinearColor(0.7f, 0.7f, 0.7f, 0.55f));
 	Help->SetFont(CCTVFont(13));
 }
@@ -444,6 +448,8 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 	}
 	SwitchStaticTimer = FMath::Max(0.f, SwitchStaticTimer - InDeltaTime);
 	const float Static = SwitchStaticDuration > 0.f ? SwitchStaticTimer / SwitchStaticDuration : 0.f;
+	// Lurker görüntüdeyse parazit (0-1)
+	const float Interf = Cam ? Cam->GetInterference() : 0.f;
 
 	// Karıncalanma: sabit kare hızında rastgele kaydır/çevir
 	NoiseTimer -= InDeltaTime;
@@ -457,14 +463,19 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 		}
 		if (CameraFeedImage)
 		{
-			const float Flicker = FMath::FRandRange(0.9f, 1.f) * (1.f - 0.5f * Static);
+			const float Flicker = FMath::FRandRange(0.9f, 1.f) * (1.f - 0.5f * Static) * (1.f - Interf * FMath::FRandRange(0.f, 0.35f));
 			CameraFeedImage->SetColorAndOpacity(FLinearColor(Flicker, Flicker, Flicker, 1.f));
+			// Parazit: görüntü titrer, yer yer kayar (ama hiç gitmez)
+			const bool bTear = Interf > 0.05f && FMath::FRand() < Interf * 0.5f;
+			CameraFeedImage->SetRenderTranslation(FVector2D(FMath::FRandRange(-1.f, 1.f) * (bTear ? 40.f : 10.f) * Interf, FMath::FRandRange(-1.f, 1.f) * 4.f * Interf));
 		}
 	}
 	if (FeedNoiseImage)
 	{
-		FeedNoiseImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, FMath::Clamp(NoiseOpacity + 0.75f * Static, 0.f, 1.f)));
+		FeedNoiseImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, FMath::Clamp(NoiseOpacity + 0.75f * Static + 0.5f * Interf, 0.f, 1.f)));
 	}
+	// Lurker yanması (nişangahtan yayılan ateş)
+	TickBurnOverlay(Cam);
 
 	// Ekrandan aşağı kayan parlak bant
 	if (FeedRollBar)
@@ -483,17 +494,10 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 		CameraNameText->SetText(FText::FromString(FString::Printf(TEXT("CAM %d %s"), ActiveIndex + 1, *Label.ToUpper().ToString())));
 	}
 
-	// Sağ üst: gece + kamera ızgarası, aktif olan [ ] içinde
-	if (CameraMapText && Desk)
+	// Sağ üst: gece (kamera seçimi sağ alttaki haritada)
+	if (CameraMapText && GM)
 	{
-		FString Map = GM ? FString::Printf(TEXT("NIGHT %d/%d\n"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays()) : FString();
-		const int32 Num = Desk->GetCameras().Num();
-		for (int32 i = 0; i < Num; ++i)
-		{
-			Map += (i == ActiveIndex) ? FString::Printf(TEXT("[%d]"), i + 1) : FString::Printf(TEXT(" %d "), i + 1);
-			if (i % 4 == 3 && i != Num - 1) Map += TEXT("\n");
-		}
-		CameraMapText->SetText(FText::FromString(Map));
+		CameraMapText->SetText(FText::FromString(FString::Printf(TEXT("NIGHT %d/%d"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays())));
 	}
 
 	// Orta: nişangah ışık hazır mı
@@ -634,7 +638,6 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	SetShown(FlashlightBar, !bSeated && Player->GetFlashlight() && Player->GetFlashlight()->IsOn());
 	SetShown(FlashlightLabel, !bSeated);
 	TickStaminaGauge(InDeltaTime, Player);
-	TickColdOverlay(InDeltaTime, Player);
 
 	// --- Kamera arayüzü ---
 	const bool bAtMonitor = Player->IsAtMonitor();
@@ -655,6 +658,7 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 			}
 		}
 		TickCameraOverlay(MyGeometry, InDeltaTime, Desk, Generator);
+		TickCameraControls(InDeltaTime, Player->GetCurrentDesk());
 	}
 	else
 	{

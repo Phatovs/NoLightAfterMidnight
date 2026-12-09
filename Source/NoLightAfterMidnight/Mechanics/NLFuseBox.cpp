@@ -14,27 +14,27 @@
 
 namespace NLFuseLayout
 {
-	// SM_NL_FuseCabinet yerel koordinatları (Scripts/blender_fusebox.py ile aynı): arka yüz duvarda (Y=0), ön +Y.
-	// Kabin X -33..33, Z -12..80. Yuva 0-2 üst sıra dikey (CAM 1-3), yuva 3 yatay (FLASH).
+	// SM_NL_FuseCabinet yerel koordinatları (Scripts/blender_meshy_fusebox.py ile aynı): Meshy elektrik panosu, arka yüz duvarda (Y=0), ön +Y.
+	// Kabin X -24..24, Z -12..103. Yuva 0-2 üst plakada dikey (CAM 1-3), yuva 3 alt plakada yatay (FLASH).
 	static const FVector SlotPos[ANLFuseBox::NumFuses] =
 	{
-		FVector(-18.f, 6.5f, 62.f), FVector(0.f, 6.5f, 62.f), FVector(18.f, 6.5f, 62.f),
-		FVector(16.f, 6.5f, 23.f)
+		FVector(-13.5f, 13.6f, 83.5f), FVector(-1.5f, 13.6f, 83.5f), FVector(10.5f, 13.6f, 83.5f),
+		FVector(1.f, 13.6f, 6.5f)
 	};
 	static const bool SlotHorizontal[ANLFuseBox::NumFuses] = { false, false, false, true };
 	// Sigortaların ön yüzü (fare ışını bu düzleme vurur)
-	static constexpr float PanelY = 8.f;
+	static constexpr float PanelY = 15.2f;
 	static const FVector LedPos[ANLFuseBox::NumFuses] =
 	{
-		FVector(-18.f, 4.6f, 75.5f), FVector(0.f, 4.6f, 75.5f), FVector(18.f, 4.6f, 75.5f), FVector(30.5f, 4.6f, 27.f)
+		FVector(-13.5f, 13.f, 96.5f), FVector(-1.5f, 13.f, 96.5f), FVector(10.5f, 13.f, 96.5f), FVector(14.f, 13.f, 6.5f)
 	};
-	// İbre mafsalları (kadranın önünde) ve boyları: 0-2 CAM, 3 FLASH, 4 ana gösterge
+	// İbreler: panonun kendi göstergeleri dokuya çizili olduğu için gizli (ölçek 0 = gizli). 0-2 CAM, 3 FLASH, 4 ana gösterge
 	static constexpr int32 NumGauges = 5;
 	static const FVector NeedlePos[NumGauges] =
 	{
-		FVector(-18.f, 6.f, 40.2f), FVector(0.f, 6.f, 40.2f), FVector(18.f, 6.f, 40.2f), FVector(20.f, 6.f, 7.35f), FVector(-14.f, 6.f, 1.f)
+		FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector, FVector::ZeroVector
 	};
-	static const float NeedleScale[NumGauges] = { 1.f, 1.f, 1.f, 0.95f, 1.7f };
+	static const float NeedleScale[NumGauges] = { 0.f, 0.f, 0.f, 0.f, 0.f };
 }
 
 ANLFuseBox::ANLFuseBox()
@@ -67,13 +67,13 @@ ANLFuseBox::ANLFuseBox()
 	// Yakın plan kamera: kabinin tamamı kadrajda
 	FuseViewCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FuseViewCamera"));
 	FuseViewCamera->SetupAttachment(BoxMesh);
-	FuseViewCamera->SetRelativeLocationAndRotation(FVector(0.f, 182.f, 36.f), FRotator(-2.f, -90.f, 0.f));
+	FuseViewCamera->SetRelativeLocationAndRotation(FVector(0.f, 245.f, 46.f), FRotator(0.f, -90.f, 0.f));
 	FuseViewCamera->SetFieldOfView(60.f);
 	FuseViewCamera->bAutoActivate = true;
 
 	ViewLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("FuseViewLight"));
 	ViewLight->SetupAttachment(BoxMesh);
-	ViewLight->SetRelativeLocation(FVector(10.f, 70.f, 95.f));
+	ViewLight->SetRelativeLocation(FVector(10.f, 85.f, 110.f));
 	ViewLight->SetIntensity(0.f);
 	ViewLight->SetAttenuationRadius(260.f);
 	ViewLight->SetLightColor(FLinearColor(0.85f, 0.9f, 1.f));
@@ -111,20 +111,21 @@ void ANLFuseBox::ApplyModel()
 	if (CabinetAsset && BoxMesh->GetStaticMesh() != CabinetAsset) BoxMesh->SetStaticMesh(CabinetAsset);
 	if (LeverAsset && LeverMesh->GetStaticMesh() != LeverAsset) LeverMesh->SetStaticMesh(LeverAsset);
 	LeverMesh->SetRelativeScale3D(FVector::OneVector);
-	LeverPivot = FVector(5.f, 7.f, 6.f);
+	LeverPivot = FVector(3.f, 19.f, 38.f);  // panonun şalter yuvası
 	LeverOutward = FVector(0.f, 1.f, 0.f);
 	LeverLength = 14.f;
 	LeverOnAngle = 55.f;
 	LeverOffAngle = -55.f;
-	FuseViewCamera->SetRelativeLocationAndRotation(FVector(0.f, 182.f, 36.f), FRotator(-2.f, -90.f, 0.f));
+	FuseViewCamera->SetRelativeLocationAndRotation(FVector(0.f, 245.f, 46.f), FRotator(0.f, -90.f, 0.f));
 	FuseViewCamera->SetFieldOfView(60.f);
-	ViewLight->SetRelativeLocation(FVector(10.f, 70.f, 95.f));
+	ViewLight->SetRelativeLocation(FVector(10.f, 85.f, 110.f));
 	for (int32 i = 0; i < Leds.Num(); ++i) if (Leds[i]) Leds[i]->SetRelativeLocation(LedPos[i]);
 	for (int32 i = 0; i < Needles.Num(); ++i)
 	{
 		if (!Needles[i]) continue;
 		Needles[i]->SetRelativeLocation(NeedlePos[i]);
-		Needles[i]->SetRelativeScale3D(FVector(NeedleScale[i]));
+		Needles[i]->SetRelativeScale3D(FVector(FMath::Max(NeedleScale[i], 0.01f)));
+		Needles[i]->SetVisibility(NeedleScale[i] > 0.f);
 		Needles[i]->SetRelativeRotation(FQuat(FVector::YAxisVector, FMath::DegreesToRadians(-58.f)));
 	}
 	for (int32 i = 0; i < FuseBodies.Num(); ++i) PlaceFuseMeshes(i, SlotPos[i], 1.f, SlotHorizontal[i]);

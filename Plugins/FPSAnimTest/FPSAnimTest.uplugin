@@ -1,0 +1,23 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "1.0",
+	"FriendlyName": "FPS Animation Test",
+	"Description": "First-person Manny test character, native layered anim instance and interaction stations for animation testing (No Light After Midnight).",
+	"Category": "Testing",
+	"CreatedBy": "",
+	"CreatedByURL": "",
+	"DocsURL": "",
+	"MarketplaceURL": "",
+	"SupportURL": "",
+	"EngineVersion": "5.8.0",
+	"CanContainContent": false,
+	"Installed": true,
+	"Modules": [
+		{
+			"Name": "FPSAnimTest",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		}
+	]
+}

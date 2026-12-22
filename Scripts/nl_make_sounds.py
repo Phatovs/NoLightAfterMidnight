@@ -857,6 +857,12 @@ _only = [s.strip() for s in os.environ.get("NL_SOUNDS", "").split(",") if s.stri
 if _only:
     SOUNDS = {k: v for k, v in SOUNDS.items() if k in _only}
 
+# Gerçek kayıtların üzerine yazmamak için: Content/Audio/NL içinde aynı adlı .wav varsa
+# o ses atlanır. Yer tutucuyu yine de üretmek için NL_FORCE=1 ver.
+_force = os.environ.get("NL_FORCE", "") == "1"
+if not _force:
+    SOUNDS = {k: v for k, v in SOUNDS.items() if not os.path.exists(os.path.join(OUT_DIR, k + ".wav"))}
+
 tasks = []
 for name, fn in SOUNDS.items():
     path = write(name, fn())

@@ -4,6 +4,7 @@
 // Azaldıkça ekranın kenarları kararır (tünel görüşü) ve nabız gibi atar.
 #include "NLHUDWidget.h"
 #include "NLPlayerCharacter.h"
+#include "NLMotherHouse.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/CanvasPanel.h"
 #include "Components/CanvasPanelSlot.h"
@@ -162,7 +163,9 @@ void UNLHUDWidget::TickStaminaGauge(float InDeltaTime, const ANLPlayerCharacter*
 	{
 		auto Beat = [](float T, float At) { const float X = (T - At) / 0.07f; return FMath::Exp(-X * X); };
 		const float Pulse = Beat(StaminaPulsePhase, 0.1f) + 0.6f * Beat(StaminaPulsePhase, 0.3f);
-		const float Dark = bActiveMode ? FMath::Pow(StaminaLow, 1.3f) * (0.72f + 0.2f * Pulse) + (bExhausted ? 0.12f : 0.f) : 0.f;
+		float Dark = bActiveMode ? FMath::Pow(StaminaLow, 1.3f) * (0.72f + 0.2f * Pulse) + (bExhausted ? 0.12f : 0.f) : 0.f;
+		// Anne olayı: ayıcık aranırken süre azaldıkça aynı kenar kararması (ortası hep açık kalır)
+		Dark = FMath::Max(Dark, ANLMotherHouse::GetWorldDarkness(GetWorld()));
 		StaminaVignette->SetRenderOpacity(FMath::Clamp(Dark, 0.f, 0.95f));
 	}
 }

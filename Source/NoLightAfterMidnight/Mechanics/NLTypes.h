@@ -10,7 +10,9 @@ enum class ENLGameOverReason : uint8
 {
 	Drowned UMETA(DisplayName = "Drowned"),
 	Runner  UMETA(DisplayName = "Runner"),
-	Lurker  UMETA(DisplayName = "Lurker")
+	Lurker  UMETA(DisplayName = "Lurker"),
+	Mother  UMETA(DisplayName = "Mother"),
+	Child   UMETA(DisplayName = "Child")
 };
 
 // Drowned yapay zekasının durumları

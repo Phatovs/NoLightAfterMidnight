@@ -203,6 +203,14 @@ SIGNS = {
         "Sol üstte \"Get to the lighthouse.\" hedefi; masaya varınca söner.",
         "Bu ikisi oyun level'inde çalışır, vitrinde yoktur.",
     ], "Test: NLDebugIntroShots (oyun level'inde)"),
+    19: ("Anne", "The Mother", [
+        "Oyuncu evin içindeyken evin ortasında bir çocuk belirir ve ağlamaya başlar.",
+        "Aynı anda evin bir köşesine oyuncak ayısı saklanır. Ayıcık bulunup E ile alınırsa çocuk susar ve kaybolur.",
+        "Ararken çocuğun dibine girersen anne evin dışından çığlık atarak koşup gelir: jumpscare.",
+        "45 sn içinde bulamazsan da anne gelir. Süre azaldıkça ekran kenarları kararır, hırıltılı nefes başlar.",
+        "Çocuğa yaklaştıkça ağlaması tizleşir (uyarı). Anne koşan oyuncudan hızlıdır: kaçılamaz.",
+        "Bu vitrinde eve girince birkaç saniye içinde başlar, bittikten 15–25 sn sonra tekrarlar.",
+    ], "Dene: eve gir · Test: NLDebugMother 0 / 1 / 2 / 3"),
 }
 
 # Kameralar: (bölme, yer adı). Kamera bölmenin yol tarafında, Boğulmuş'un noktası bölmenin arkasında.
@@ -327,7 +335,7 @@ if "NLHideDoor_Dock" in MOVE and "NL_ENV_DockCabin" in MOVE:
 KEEP = ("DirectionalLight", "SkyLight", "ExponentialHeightFog", "PostProcessVolume", "SkyAtmosphere",
         "NLWeatherDirector", "NavMeshBoundsVolume", "WorldSettings", "Brush", "PlayerStart",
         "WorldDataLayers", "WorldPartitionMiniMap", "AbstractNavData", "RecastNavMesh", "LevelBounds",
-        "NLSecurityCamera", "NLLurker")
+        "NLSecurityCamera", "NLLurker", "NLMother")
 keep_actors = set(id(a) for (a, _) in MOVE.values())
 removed = 0
 for a in eas.get_all_level_actors():
@@ -588,6 +596,55 @@ dc.rebuild_now()
 dust = eas.spawn_actor_from_class(unreal.NLDustVolume, P(14, 150.0, 1300.0, 150.0), rot())
 dust.set_actor_label("SC_Dust")
 dust.set_editor_property("extent", V(230.0, 180.0, 120.0))
+
+# 19 - Anne: eşyalı büyük kulübe. Çocuk evin ortasında belirir; ayıcık eşyaların arkasına / altına saklanır.
+MH_LX, MH_D = 150.0, 1300.0          # evin merkezi
+MH_W, MH_DEPTH = 900.0, 700.0
+mh = cabin("SC_MotherCabin", 19, MH_LX, MH_D, MH_W, MH_DEPTH, 73, [
+    opening(W.FRONT, 0.0, 120.0, 220.0, door_panel=False, lantern=1),
+    opening(W.FRONT, 280.0, 80.0, 80.0, 100.0, window=True),
+    opening(W.LEFT, 0.0, 80.0, 80.0, 100.0, window=True, lit=False),
+    opening(W.RIGHT, 0.0, 80.0, 80.0, 100.0, window=True, lit=False),
+])
+mh.set_editor_property("interior_intensity", 4.0)   # loş: ayıcık hemen görünmesin
+mh.rebuild_now()
+mh_floor = ground_below(P(19, MH_LX, MH_D, 0.0), [], up=200.0)
+mh_floor = mh_floor if mh_floor is not None else 15.0
+log("Anne evi zemini: %.0f" % mh_floor)
+
+
+def mh_box(label, lx, d, size, z=0.0, material="MI_NL_World_Wood"):
+    """Ev içi eşya: (lx, d) bölme koordinatı, size = (X, Y, Z) cm, z = zeminden alt yüz."""
+    c = P(19, lx, d, mh_floor + z + size[2] / 2.0)
+    return wood_box(label, c, size, material=material)
+
+
+# Yatak (yanında duvara kadar dar boşluk), dolap (arkasında boşluk), masa (altı boş), sandıklar, sepet, sandık
+mh_box("SC_MH_Bed", 430.0, 1500.0, (160.0, 110.0, 50.0), material="MI_NL_World_Planks")
+mh_box("SC_MH_Wardrobe", -180.0, 1500.0, (120.0, 60.0, 200.0))
+mh_box("SC_MH_TableTop", 400.0, 1060.0, (130.0, 80.0, 6.0), z=70.0)
+for ox in (-58.0, 58.0):
+    for oy in (-34.0, 34.0):
+        mh_box("SC_MH_TableLeg", 400.0 + ox, 1060.0 + oy, (6.0, 6.0, 70.0))
+mh_box("SC_MH_CrateA", -190.0, 1080.0, (80.0, 80.0, 80.0))
+mh_box("SC_MH_CrateB", -120.0, 1030.0, (60.0, 60.0, 60.0))
+mh_box("SC_MH_CrateC", -190.0, 1080.0, (60.0, 60.0, 55.0), z=80.0)
+mh_box("SC_MH_Chest", 60.0, 1580.0, (120.0, 50.0, 45.0))
+mh_box("SC_MH_Basket", 490.0, 1010.0, (50.0, 50.0, 60.0), material="MI_NL_World_Planks")
+
+# Olay yöneticisi: evin ortasında, +X kapıya (yola) bakar. Ev kutusu (yerel X: derinlik, Y: genişlik)
+mother = eas.spawn_actor_from_class(unreal.NLMotherHouse, P(19, MH_LX, MH_D, mh_floor + 2.0), rot(yaw=face_yaw(19)))
+mother.set_actor_label("SC_MotherHouse")
+box = mother.get_component_by_class(unreal.BoxComponent)
+if box:
+    box.set_box_extent(V(MH_DEPTH / 2.0 - 30.0, MH_W / 2.0 - 30.0, 160.0), False)
+mother.set_editor_property("first_event_delay", unreal.Vector2D(3.0, 5.0))
+mother.set_editor_property("repeat_delay", unreal.Vector2D(15.0, 25.0))
+mother.set_editor_property("time_limit", 45.0)
+MH_SPOTS = [(545.0, 1500.0), (-180.0, 1588.0), (400.0, 1060.0), (-250.0, 1000.0), (-60.0, 1595.0), (548.0, 1010.0)]
+mt = mother.get_actor_transform()
+mother.set_editor_property("hide_spots", [mt.inverse_transform_location(P(19, lx, d, mh_floor + 2.0)) for (lx, d) in MH_SPOTS])
+log("Anne evi: %d saklanma yeri" % len(MH_SPOTS))
 
 # Kameralar: her biri bir bölmeye bakar; Boğulmuş o bölmenin arkasından koşarak gelir
 pole_mat = mat("MI_NL_World_Wood")

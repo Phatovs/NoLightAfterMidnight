@@ -129,6 +129,8 @@ public:
 	UFUNCTION(Exec) void NLDebugCamUI();
 	// Lurker: belirir, kamera gözüne çevrilip 3 kez yakılır; sonra tekrar belirir ve süre dolunca saldırır
 	UFUNCTION(Exec) void NLDebugLurker();
+	// Anne: 0 olayı başlat, 1 süre dolar (kararma, nefes, anne), 2 eli boş çocuğun dibine gir (çocuk jumpscare), 3 üç ayıcığı bul ve ver, 4 elde ayıcıkla çocuğun dibinde bekle (NLMotherHouse.cpp)
+	UFUNCTION(Exec) void NLDebugMother(int32 TestMode);
 	// Duvar anahtarı: önüne gelip E ile basar; tuşun basılı hali, dışarıdaki lambanın yanışı ve tuşun geri dönüşü
 	UFUNCTION(Exec) void NLDebugWallSwitch();
 	// Test: artı ve odak (dibinde, yanında, boşlukta) arayüzlü ekran görüntüleri

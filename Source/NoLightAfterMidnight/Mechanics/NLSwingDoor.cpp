@@ -27,6 +27,7 @@ ANLSwingDoor::ANLSwingDoor()
 void ANLSwingDoor::BeginPlay()
 {
 	Super::BeginPlay();
+	if (bCabinetDoor) Leaf->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
 	SetOpen(bStartOpen, true);
 }
 
@@ -56,6 +57,7 @@ void ANLSwingDoor::Interact(ANLPlayerCharacter* Player)
 
 FText ANLSwingDoor::GetInteractPrompt(const ANLPlayerCharacter* Player) const
 {
+	if (bCabinetDoor) return FText::FromString(bOpen ? TEXT("[E] Close cabinet") : TEXT("[E] Open cabinet"));
 	return FText::FromString(bOpen ? TEXT("[E] Close door") : TEXT("[E] Open door"));
 }
 
@@ -72,7 +74,7 @@ void ANLSwingDoor::Tick(float DeltaSeconds)
 
 	// Oyuncu olmayan karakterler için kendiliğinden aç
 	NpcCheck -= DeltaSeconds;
-	if (!bOpen && NpcCheck <= 0.f)
+	if (!bOpen && AutoOpenRadius > 0.f && NpcCheck <= 0.f)
 	{
 		NpcCheck = 0.3f;
 		const FVector C = Leaf->Bounds.Origin;

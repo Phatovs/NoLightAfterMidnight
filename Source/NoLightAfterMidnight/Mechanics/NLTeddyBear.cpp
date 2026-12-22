@@ -60,7 +60,22 @@ TArray<UStaticMeshComponent*> ANLTeddyBear::PlaceholderParts() const
 void ANLTeddyBear::BeginPlay()
 {
 	Super::BeginPlay();
+	ApplyLook();
+	if (Phase == EPhase::Hidden) Hide();
+}
 
+void ANLTeddyBear::SetModel(UStaticMesh* Model, float Yaw)
+{
+	if (!Model) return;
+	Mesh->SetStaticMesh(Model);
+	Mesh->SetRelativeRotation(FRotator(0.f, Yaw, 0.f));
+	HeldScale = 1.15f;   // model yer tutucudan küçük (22 cm)
+	ApplyLook();
+	SetPartsCollision(Phase == EPhase::Placed);
+}
+
+void ANLTeddyBear::ApplyLook()
+{
 	// Model verildiyse yer tutucu gizlenir
 	const bool bModel = Mesh->GetStaticMesh() != nullptr;
 	for (UStaticMeshComponent* C : PlaceholderParts())
@@ -80,7 +95,6 @@ void ANLTeddyBear::BeginPlay()
 			Muzzle->SetMaterial(0, Light);
 		}
 	}
-	if (Phase == EPhase::Hidden) Hide();
 }
 
 void ANLTeddyBear::SetPartsCollision(bool bOn)
@@ -101,6 +115,7 @@ void ANLTeddyBear::Detach()
 	{
 		DetachFromActor(FDetachmentTransformRules::KeepWorldTransform);
 	}
+	Container = nullptr;
 	SetActorScale3D(FVector(1.f));
 	for (UStaticMeshComponent* C : PlaceholderParts()) C->SetCastShadow(true);
 	Mesh->SetCastShadow(true);
@@ -112,6 +127,19 @@ void ANLTeddyBear::PlaceAt(const FVector& FloorLocation, float Yaw)
 	Phase = EPhase::Placed;
 	// Hafif yana devrik: unutulup atılmış gibi
 	SetActorLocationAndRotation(FloorLocation, FRotator(0.f, Yaw, FMath::FRandRange(-14.f, 14.f)), false, nullptr, ETeleportType::TeleportPhysics);
+	SetActorHiddenInGame(false);
+	SetPartsCollision(true);
+}
+
+void ANLTeddyBear::PlaceInside(AActor* InContainer, USceneComponent* Parent, const FVector& LocalOffset, const FRotator& LocalRotation)
+{
+	if (!Parent) return;
+	Detach();
+	Phase = EPhase::Placed;
+	Container = InContainer;
+	AttachToComponent(Parent, FAttachmentTransformRules::SnapToTargetNotIncludingScale);
+	SetActorRelativeLocation(LocalOffset);
+	SetActorRelativeRotation(LocalRotation);
 	SetActorHiddenInGame(false);
 	SetPartsCollision(true);
 }
@@ -155,6 +183,7 @@ void ANLTeddyBear::Hide()
 bool ANLTeddyBear::CanInteract(const ANLPlayerCharacter* Player) const
 {
 	const ANLMotherHouse* H = House.Get();
+	if (Container.IsValid() && !ANLMotherHouse::IsContainerOpen(Container.Get())) return false;
 	return Phase == EPhase::Placed && Player && (!H || H->CanPickUpTeddy(Player));
 }
 

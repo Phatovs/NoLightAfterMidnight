@@ -68,9 +68,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Mother") float HeightScale = 1.12f;
 
 	// Yakalama jumpscare ayarları (Boğulmuş / Koşucu ile aynı hareket)
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareDistance = 52.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareLunge = 18.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareCameraShake = 2.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareDistance = 49.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareLunge = 20.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareCameraShake = 3.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareDuration = 1.6f;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> ScreamSound;

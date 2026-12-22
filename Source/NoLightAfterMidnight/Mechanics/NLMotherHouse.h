@@ -13,6 +13,7 @@ class USoundBase;
 class UAnimationAsset;
 class ANLTeddyBear;
 class ANLPlayerCharacter;
+class UStaticMesh;
 
 UENUM(BlueprintType)
 enum class ENLMotherState : uint8
@@ -24,6 +25,21 @@ enum class ENLMotherState : uint8
 	Attacking   // süre doldu (anne geliyor) ya da oyuncu eli boş çocuğun dibine girdi (çocuk jumpscare)
 };
 
+/** Ayıcığın saklanabileceği çekmece (ANLDrawer) ya da kapaklı dolap (ANLSwingDoor) */
+USTRUCT(BlueprintType)
+struct FNLTeddyContainer
+{
+	GENERATED_BODY()
+
+	// ANLDrawer ya da ANLSwingDoor
+	UPROPERTY(EditAnywhere, Category = "NL|Teddy") TObjectPtr<AActor> Container;
+	// Ayıcığın yeri: çekmecede Body'ye, dolapta kapağın menteşesine göre (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Teddy") FVector Offset = FVector::ZeroVector;
+	UPROPERTY(EditAnywhere, Category = "NL|Teddy") float Yaw = 0.f;
+	// 90: sırtüstü yatar, yüzü yukarı bakar (alçak çekmeceler)
+	UPROPERTY(EditAnywhere, Category = "NL|Teddy") float Pitch = 0.f;
+};
+
 /**
  * Evin ortasına koyun (aktörün yeri = çocuğun belirdiği yer). HouseArea kutusu evin içini kaplamalı.
  *  - Gece boyunca ara ara (oyuncu evin içindeyken) çocuk belirir ve ağlamaya başlar; evin bir köşesine oyuncak ayı saklanır.
@@ -33,7 +49,8 @@ enum class ENLMotherState : uint8
  *  - Oyuncu elinde ayıcık yokken çocuğun dibine girerse (DangerRadius) çocuk jumpscare atar.
  *  - Süre (TimeLimit, her ayıcık için yeniden başlar) dolarsa anne evin dışından çığlıkla koşup gelir: jumpscare.
  *  - Süre azaldıkça ekran kenarları kararır (stamina vinyeti, ekran hiçbir zaman tamamen kararmaz) ve hırıltılı nefes duyulur.
- * Saklanma yerleri HideSpots ile verilir (aktöre göre, editörde sürüklenebilir). Boşsa evin içinde NavMesh üzerinde rastgele yer seçilir.
+ * TeddyContainers doluysa ayıcıklar yalnız bu çekmece ve dolapların içine saklanır; kapağı E ile açmadan alınamaz.
+ * Yoksa saklanma yerleri HideSpots ile verilir (aktöre göre, editörde sürüklenebilir). Boşsa evin içinde NavMesh üzerinde rastgele yer seçilir.
  * Çocuk görünüşü: küçültülmüş Quinn mankeni (yer tutucu). ChildMesh'e başka bir model / CryAnimation verilebilir.
  */
 UCLASS()
@@ -64,7 +81,12 @@ public:
 
 	// Olayı hemen başlat (test / vitrin)
 	void StartEventNow();
+	bool IsCryAudible() const;
 	void DebugSetTimeLeft(float Seconds) { TimeLeft = Seconds; }
+	// Çekmece / dolap kapağı açık mı (başka bir aktörse açık sayılır)
+	static bool IsContainerOpen(const AActor* Container);
+	static void OpenContainer(AActor* Container);
+	AActor* GetTeddyContainer() const { return ActiveTeddy ? ActiveContainer.Get() : nullptr; }
 	// Şu an saklı (yerde duran) ayıcık
 	ANLTeddyBear* GetTeddy() const { return ActiveTeddy; }
 	FVector GetChildLocation() const;
@@ -105,7 +127,13 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Rules") float MinTeddyDistance = 320.f;
 	// Saklanma yerleri (aktöre göre). Boşsa evin içinde rastgele.
 	UPROPERTY(EditAnywhere, Category = "NL|Rules", meta = (MakeEditWidget = true)) TArray<FVector> HideSpots;
+	// Ayıcığın saklandığı çekmeceler ve dolaplar. Doluysa HideSpots kullanılmaz.
+	UPROPERTY(EditInstanceOnly, Category = "NL|Rules") TArray<FNLTeddyContainer> TeddyContainers;
 	UPROPERTY(EditAnywhere, Category = "NL|Rules") TSubclassOf<ANLTeddyBear> TeddyClass;
+	// Ayıcığın modeli. Boşsa TeddyClass'ın kendi görünüşü kalır.
+	UPROPERTY(EditAnywhere, Category = "NL|Rules") TObjectPtr<UStaticMesh> TeddyMesh;
+	// Modelin yüzünü +X'e çeviren açı
+	UPROPERTY(EditAnywhere, Category = "NL|Rules") float TeddyMeshYaw = -90.f;
 
 	// --- Ekran kararması ---
 	// Sürenin bu oranı geçince kararma başlar
@@ -126,6 +154,15 @@ protected:
 	// --- Sesler ---
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> CryLoop;
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> CalmSound;
+	// Ağlamanın sesi (olay boyunca hiç kesilmez) ve duyulduğu uzaklık (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Audio", meta = (ClampMin = "0")) float CryVolume = 0.8f;
+	UPROPERTY(EditAnywhere, Category = "NL|Audio") float CryInnerRadius = 220.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Audio") float CryFalloff = 2600.f;
+	// Annenin fısıltıları: ağlama sürerken oyuncunun arkasında ve yanında dolaşır, süre azaldıkça sıklaşır ve yükselir
+	UPROPERTY(EditAnywhere, Category = "NL|Audio") TArray<TObjectPtr<USoundBase>> WhisperSounds;
+	UPROPERTY(EditAnywhere, Category = "NL|Audio", meta = (ClampMin = "0")) float WhisperVolume = 0.55f;
+	// İki fısıltı arası (sn): olayın başında / süre biterken
+	UPROPERTY(EditAnywhere, Category = "NL|Audio") FVector2D WhisperGap = FVector2D(9.f, 2.5f);
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> DreadLoop;
 
 private:
@@ -138,12 +175,22 @@ private:
 	float SobTime = 0.f;
 	float ChildFloorZ = 0.f;
 	float BreathVolume = 0.f;
+	UPROPERTY(Transient) TObjectPtr<UAudioComponent> WhisperAudio;
+	UPROPERTY(Transient) TObjectPtr<class USoundAttenuation> WhisperAttenuation;
+	float WhisperTimer = 4.f;
+	float WhisperYaw = 0.f;       // oyuncuya göre yön (derece), kayarak döner
+	float WhisperTurn = 0.f;
+	float WhisperDistance = 300.f;
+	int32 LastWhisper = INDEX_NONE;
+	void UpdateWhispers(float DeltaSeconds, float Progress);
 	bool bChildShown = false;
 	float Warn = 0.f;            // 0-1: oyuncu çocuğa yaklaştıkça
 	int32 TeddiesGiven = 0;
 	UPROPERTY(Transient) TArray<TObjectPtr<ANLTeddyBear>> Teddies;
 	UPROPERTY(Transient) TObjectPtr<ANLTeddyBear> ActiveTeddy;   // saklı, yerde
 	UPROPERTY(Transient) TObjectPtr<ANLTeddyBear> HeldTeddy;     // oyuncunun elinde
+	TWeakObjectPtr<AActor> ActiveContainer;                      // ActiveTeddy'nin içinde olduğu çekmece / dolap
+	TSet<TWeakObjectPtr<AActor>> UsedContainers;                 // bu olayda kullanılanlar
 	TArray<FVector> UsedSpots;                                   // bu olayda kullanılan saklanma yerleri
 
 	void SetState(ENLMotherState NewState, float Timer = 0.f);
@@ -151,6 +198,7 @@ private:
 	void ShowChild(bool bShow);
 	bool CanStartNow() const;
 	bool PlaceTeddy();
+	bool PlaceTeddyInContainer(ANLTeddyBear* Teddy);
 	ANLTeddyBear* GetFreeTeddy();
 	void Fail(const TCHAR* Why);
 	void ChildScare();

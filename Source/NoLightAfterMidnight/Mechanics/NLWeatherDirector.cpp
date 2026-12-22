@@ -57,6 +57,23 @@ ANLWeatherDirector::ANLWeatherDirector()
 	Flash->ForwardShadingPriority = -10;   // sahnenin asıl ışığı (ay) öncelikli kalsın
 	Flash->SetVisibility(false);
 
+	Bolt = CreateDefaultSubobject<UInstancedStaticMeshComponent>(TEXT("LightningBolt"));
+	Bolt->SetupAttachment(RootComponent);
+	Bolt->SetUsingAbsoluteLocation(true);
+	Bolt->SetUsingAbsoluteRotation(true);
+	Bolt->SetUsingAbsoluteScale(true);
+	Bolt->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+	Bolt->SetCanEverAffectNavigation(false);
+	Bolt->CastShadow = false;
+	Bolt->bAffectDistanceFieldLighting = false;
+	Bolt->bAffectDynamicIndirectLighting = false;
+	Bolt->bVisibleInRayTracing = false;
+	Bolt->SetMobility(EComponentMobility::Movable);
+	Bolt->SetVisibility(false);
+	if (Cube.Get()) Bolt->SetStaticMesh(Cube.Get());
+	static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> BoltMat(TEXT("/Game/FX/NL/M_NLBolt.M_NLBolt"));
+	BoltMaterial = BoltMat.Get();
+
 	NL_DEFAULT_SOUND(RainLoop, "amb_rain_loop");
 	NL_DEFAULT_SOUND(RainRoofLoop, "amb_rain_roof_loop");
 	static const TCHAR* ThunderPaths[] = {
@@ -92,7 +109,14 @@ void ANLWeatherDirector::BeginPlay()
 	if (AExponentialHeightFog* FogActor = TActorIterator<AExponentialHeightFog>(GetWorld()) ? *TActorIterator<AExponentialHeightFog>(GetWorld()) : nullptr)
 	{
 		Fog = FogActor->GetComponent();
-		if (Fog) BaseFogDensity = Fog->FogDensity;
+		if (Fog) { BaseFogDensity = Fog->FogDensity; BaseFogColor = Fog->FogInscatteringLuminance; }
+	}
+
+	Flash->SetCastShadows(bLightningShadows);
+	if (BoltMaterial)
+	{
+		BoltMID = UMaterialInstanceDynamic::Create(BoltMaterial, this);
+		Bolt->SetMaterial(0, BoltMID);
 	}
 
 	RainAudio = UGameplayStatics::SpawnSound2D(this, RainLoop, 0.f, 1.f, 0.f, nullptr, true, false);
@@ -209,15 +233,60 @@ void ANLWeatherDirector::UpdateDrops(float DeltaSeconds, const FVector& Center)
 	Drops->BatchUpdateInstancesTransforms(0, DropXforms, true, true, true);
 }
 
+void ANLWeatherDirector::BuildBolt(float LightYaw)
+{
+	Bolt->ClearInstances();
+	if (!bVisibleBolt || !BoltMID) return;
+	const APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
+	const FVector Eye = Cam ? Cam->GetCameraLocation() : GetActorLocation();
+	// Işık yıldırımın olduğu taraftan gelir
+	const FVector Base = Eye - FRotator(0.f, LightYaw, 0.f).Vector() * BoltDistance;
+	auto Segment = [this](const FVector& A, const FVector& B, float Width)
+	{
+		const FVector D = B - A;
+		Bolt->AddInstance(FTransform(FRotationMatrix::MakeFromZ(D.GetSafeNormal()).ToQuat(), (A + B) * 0.5f, FVector(Width, Width, D.Size()) / 100.f), true);
+	};
+	const float TopZ = Eye.Z + BoltDistance * 0.6f, BottomZ = FMath::Min(Eye.Z - 600.f, 0.f);
+	const int32 Steps = 16;
+	FVector P(Base.X, Base.Y, TopZ);
+	for (int32 i = 1; i <= Steps; ++i)
+	{
+		const float Jag = BoltDistance * 0.03f;
+		const FVector N(P.X + FMath::FRandRange(-Jag, Jag), P.Y + FMath::FRandRange(-Jag, Jag), FMath::Lerp(TopZ, BottomZ, float(i) / Steps));
+		Segment(P, N, BoltDistance * 0.0022f);
+		if (i > 3 && i < Steps - 3 && FMath::FRand() < 0.3f)
+		{
+			FVector C = N;
+			const FVector Side(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), -0.9f);
+			for (int32 k = 0; k < 4; ++k)
+			{
+				const FVector E = C + (Side + FMath::VRand() * 0.45f) * BoltDistance * 0.035f;
+				Segment(C, E, BoltDistance * 0.0011f);
+				C = E;
+			}
+		}
+		P = N;
+	}
+}
+
 void ANLWeatherDirector::TriggerLightning()
 {
 	FlashTime = 0.f;
+	FlashWorstFrame = 0.f;
 	FlashPulses.Reset();
 	FlashPulses.Add(0.f);
-	FlashPulses.Add(FMath::FRandRange(0.12f, 0.2f));
-	if (FMath::FRand() < 0.6f) FlashPulses.Add(FMath::FRandRange(0.3f, 0.45f));
-	Flash->SetWorldRotation(FRotator(FMath::FRandRange(-70.f, -40.f), FMath::FRandRange(0.f, 360.f), 0.f));
+	if (LightningMaxPulses > 1) FlashPulses.Add(FMath::FRandRange(LightningPulseGap.X, LightningPulseGap.Y));
+	if (LightningMaxPulses > 2 && FMath::FRand() < 0.6f) FlashPulses.Add(FMath::FRandRange(0.3f, 0.45f));
+	float LightYaw = FMath::FRandRange(0.f, 360.f);
+	if (bVisibleBolt)
+	{
+		// Yıldırım çoğunlukla oyuncunun baktığı taraftadır
+		const APlayerCameraManager* Cam = UGameplayStatics::GetPlayerCameraManager(this, 0);
+		if (Cam && FMath::FRand() < 0.7f) LightYaw = Cam->GetCameraRotation().Yaw + 180.f + FMath::FRandRange(-40.f, 40.f);
+	}
+	Flash->SetWorldRotation(FRotator(bLightningShadows ? FMath::FRandRange(-45.f, -25.f) : FMath::FRandRange(-70.f, -40.f), LightYaw, 0.f));
 	Flash->SetVisibility(true);
+	BuildBolt(LightYaw);
 
 	// Gök gürültüsü: şimşek ne kadar uzaksa o kadar geç ve kısık gelir
 	const float Far = FMath::FRand();
@@ -237,18 +306,30 @@ void ANLWeatherDirector::UpdateLightning(float DeltaSeconds)
 	if (FlashTime >= 0.f)
 	{
 		FlashTime += DeltaSeconds;
+		FlashWorstFrame = FMath::Max(FlashWorstFrame, DeltaSeconds);
 		float A = 0.f;
 		for (int32 i = 0; i < FlashPulses.Num(); ++i)
 		{
 			const float T = FlashTime - FlashPulses[i];
-			if (T >= 0.f) A = FMath::Max(A, FMath::Exp(-T / (i == FlashPulses.Num() - 1 ? 0.16f : 0.05f)) * (i == 0 ? 1.f : 0.8f));
+			if (T < 0.f) continue;
+			const float Rise = LightningRise > 0.f ? FMath::Clamp(T / LightningRise, 0.f, 1.f) : 1.f;
+			A = FMath::Max(A, Rise * FMath::Exp(-FMath::Max(T - LightningRise, 0.f) / (i == FlashPulses.Num() - 1 ? 0.16f : 0.05f)) * (i == 0 ? 1.f : 0.8f));
 		}
 		Flash->SetIntensity(LightningIntensity * A);
+		if (Fog && LightningFogGlow > 0.f) Fog->SetFogInscatteringColor(BaseFogColor + FLinearColor(0.72f, 0.8f, 1.f) * (LightningFogGlow * A));
+		if (BoltMID && Bolt->GetInstanceCount() > 0)
+		{
+			Bolt->SetVisibility(A > 0.03f);
+			BoltMID->SetScalarParameterValue(TEXT("Glow"), A);
+		}
 		if (FlashTime > 1.5f)
 		{
 			FlashTime = -1.f;
 			Flash->SetIntensity(0.f);
 			Flash->SetVisibility(false);
+			Bolt->SetVisibility(false);
+			UE_LOG(LogTemp, Log, TEXT("NLWeather: lightning over, longest frame %.1f ms"), FlashWorstFrame * 1000.f);
+			if (Fog && LightningFogGlow > 0.f) Fog->SetFogInscatteringColor(BaseFogColor);
 		}
 	}
 

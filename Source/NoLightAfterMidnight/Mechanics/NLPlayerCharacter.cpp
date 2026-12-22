@@ -1,4 +1,7 @@
 #include "NLPlayerCharacter.h"
+#include "NLMotherHouse.h"
+#include "NLTeddyBear.h"
+#include "NLDrawer.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "NLDefaults.h"
 #include "NLFlashlightComponent.h"
@@ -461,14 +464,102 @@ void ANLPlayerCharacter::UpdateFocus()
 	// 1) Artı doğrudan bir etkileşimli nesneye değiyorsa o seçilir
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(NLInteract), false, this);
-	if (GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Fwd * InteractDistance, ECC_Visibility, Params) &&
-		Hit.GetActor() && Hit.GetActor()->Implements<UNLInteractable>())
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Fwd * InteractDistance, ECC_Visibility, Params);
+
+	// Seçilen çekmecenin / dolabın hemen yanında (2,5 derece) ayıcık varsa küçük olan seçilir
+	auto PreferTeddy = [&]()
+	{
+		const FRotationMatrix Axes(Fwd.Rotation());
+		const FVector R = Axes.GetScaledAxis(EAxis::Y) * 0.044f, U = Axes.GetScaledAxis(EAxis::Z) * 0.044f;
+		for (const FVector& Off : { FVector::ZeroVector, -U, U, -R, R })
+		{
+			FHitResult Near;
+			if (!GetWorld()->LineTraceSingleByChannel(Near, Eye, Eye + (Fwd + Off).GetSafeNormal() * InteractDistance, ECC_Visibility, Params)) continue;
+			AActor* N = Near.GetActor();
+			if (!N || !N->IsA<ANLTeddyBear>() || !Cast<INLInteractable>(N)->CanInteract(this)) continue;
+			FocusedActor = N;
+			return;
+		}
+	};
+
+	// Masa: oturma yalnız sandalyeye ya da monitöre bakınca. Masanın geri kalanı çekmecelerin.
+	ANLSecurityDesk* HitDesk = bHit ? Cast<ANLSecurityDesk>(Hit.GetActor()) : nullptr;
+	const bool bMonitor = HitDesk && HitDesk->IsMonitor(Hit.GetComponent());
+	const bool bChair = HitDesk && HitDesk->IsChair(Hit.GetComponent());
+	if (!bMonitor && !(bHit && Hit.GetActor() && Hit.GetActor()->IsA<ANLTeddyBear>()))
+	{
+		// Bakış çizgisinin ilk girdiği çekmece (kulpu dahil bütün kutusu); masa ve sandalye çekmeceyi örtmez
+		FHitResult Behind = Hit;
+		bool bBehind = bHit;
+		if (HitDesk)
+		{
+			FCollisionQueryParams Through = Params;
+			Through.AddIgnoredActor(HitDesk);
+			bBehind = GetWorld()->LineTraceSingleByChannel(Behind, Eye, Eye + Fwd * InteractDistance, ECC_Visibility, Through);
+		}
+		AActor* Drawer = bBehind && Behind.GetActor() && Behind.GetActor()->IsA<ANLDrawer>() ? Behind.GetActor() : nullptr;
+		if (!bChair)
+		{
+			float First = bBehind ? Behind.Distance + 1.f : InteractDistance;
+			for (const TWeakObjectPtr<AActor>& Weak : InteractableCache)
+			{
+				const ANLDrawer* D = Cast<ANLDrawer>(Weak.Get());
+				FVector At, Normal;
+				float Time = 0.f;
+				if (!D || !FMath::LineExtentBoxIntersection(D->GetBody()->Bounds.GetBox(), Eye, Eye + Fwd * InteractDistance, FVector::ZeroVector, At, Normal, Time)) continue;
+				if (Time * InteractDistance < First) { First = Time * InteractDistance; Drawer = Weak.Get(); }
+			}
+		}
+		if (!Drawer && !bChair && (HitDesk || !bHit || !Hit.GetActor() || !Hit.GetActor()->Implements<UNLInteractable>()))
+		{
+			// Tablaya / masanın yanına bakıyor: bakış çizgisine en yakın çekmece. Başka yerde yalnız çizgi çekmecenin dibinden geçiyorsa.
+			float NearestDist = HitDesk ? DeskDrawerSnap : 12.f;
+			for (const TWeakObjectPtr<AActor>& Weak : InteractableCache)
+			{
+				const ANLDrawer* D = Cast<ANLDrawer>(Weak.Get());
+				if (!D) continue;
+				const FBox Box = D->GetBody()->Bounds.GetBox();
+				if (FMath::Sqrt(Box.ComputeSquaredDistanceToPoint(Eye)) > InteractDistance) continue;
+				for (float Along = 20.f; Along <= (HitDesk || !bHit ? InteractDistance : Hit.Distance); Along += 5.f)
+				{
+					const float Gap = FMath::Sqrt(Box.ComputeSquaredDistanceToPoint(Eye + Fwd * Along));
+					if (Gap < NearestDist - 0.5f) { NearestDist = Gap; Drawer = Weak.Get(); }
+				}
+			}
+		}
+		if (Drawer)
+		{
+			FocusedActor = Drawer;
+			PreferTeddy();
+			return;
+		}
+	}
+	if (bMonitor || bChair)
+	{
+		FocusedActor = HitDesk;
+		return;
+	}
+	if (bHit && !HitDesk && Hit.GetActor() && Hit.GetActor()->Implements<UNLInteractable>())
 	{
 		const INLInteractable* I = Cast<INLInteractable>(Hit.GetActor());
 		if (I && I->CanInteract(this))
 		{
 			FocusedActor = Hit.GetActor();
+			if (FocusedActor->IsA<ANLSwingDoor>()) PreferTeddy();
 			return;
+		}
+	}
+	else if (bHit && !HitDesk)
+	{
+		// Monitörün kasası ayrı bir model: ona bakmak da monitöre bakmaktır
+		for (const TWeakObjectPtr<AActor>& Weak : InteractableCache)
+		{
+			ANLSecurityDesk* D = Cast<ANLSecurityDesk>(Weak.Get());
+			if (D && FVector::DistSquared(Hit.ImpactPoint, D->GetMonitorLocation()) < FMath::Square(D->GetMonitorCaseRadius()))
+			{
+				FocusedActor = D;
+				return;
+			}
 		}
 	}
 
@@ -482,7 +573,12 @@ void ANLPlayerCharacter::UpdateFocus()
 		const INLInteractable* I = Cast<INLInteractable>(A);
 		if (!I || !I->CanInteract(this)) continue;
 
-		const FBox Box = A->GetComponentsBoundingBox();
+		// Masada bakılacak yerler sandalye ve monitör; diğer nesnelerde kendi sınırı
+		TArray<FBox> Boxes;
+		if (const ANLSecurityDesk* D = Cast<ANLSecurityDesk>(A)) D->GetSitTargets(Boxes);
+		else Boxes.Add(A->GetComponentsBoundingBox());
+		for (const FBox& Box : Boxes)
+		{
 		if (!Box.IsValid) continue;
 		// Mesafe: nesnenin sınırına (dibine girince de çalışsın)
 		const float Dist = FVector::Dist(Box.GetClosestPointTo(Eye), Eye);
@@ -500,6 +596,7 @@ void ANLPlayerCharacter::UpdateFocus()
 		// Arada duvar var mı?
 		FCollisionQueryParams SightParams(SCENE_QUERY_STAT(NLInteractSight), false, this);
 		SightParams.AddIgnoredActor(A);
+		if (HitDesk && A->IsA<ANLDrawer>()) SightParams.AddIgnoredActor(HitDesk);   // çekmece masanın içinde
 		if (GetWorld()->LineTraceSingleByChannel(Hit, Eye, Center, ECC_Visibility, SightParams)) continue;
 
 		const float Score = Angle / Allowed;
@@ -507,6 +604,7 @@ void ANLPlayerCharacter::UpdateFocus()
 		{
 			BestScore = Score;
 			Best = A;
+		}
 		}
 	}
 	FocusedActor = Best;
@@ -887,8 +985,10 @@ void ANLPlayerCharacter::EnterRepairMode(ANLGenerator* Generator, UAnimMontage* 
 	GetCharacterMovement()->DisableMovement();
 
 	// Jeneratöre dön
-	const FVector To = Generator->GetActorLocation() - GetActorLocation();
-	if (Controller) Controller->SetControlRotation(FRotator(-15.f, To.Rotation().Yaw, 0.f));
+	const FVector To = Generator->GetRepairLookPoint() - FirstPersonCamera->GetComponentLocation();
+	// Bar jeneratörün panelindeyse tam ona bakar
+	const float LookPitch = Generator->IsRepairPanelInUse() ? FMath::Clamp(To.Rotation().Pitch, -50.f, 30.f) : -15.f;
+	if (Controller) Controller->SetControlRotation(FRotator(LookPitch, To.Rotation().Yaw, 0.f));
 
 	PlayBodyMontage(RepairMontage);
 }
@@ -2205,14 +2305,14 @@ void ANLPlayerCharacter::NLDebugTour()
 {
 	TArray<FString> Lines;
 	FFileHelper::LoadFileToStringArray(Lines, *(FPaths::ProjectSavedDir() / TEXT("tour.txt")));
-	struct FStop { FVector Loc; FRotator Rot; FString Name; bool bFlash; };
+	struct FStop { FVector Loc; FRotator Rot; FString Name; bool bFlash; bool bLightning; };
 	TArray<FStop> Stops;
 	for (const FString& L : Lines)
 	{
 		TArray<FString> P;
 		L.TrimStartAndEnd().ParseIntoArrayWS(P);
 		if (P.Num() < 5 || P[0].StartsWith(TEXT("#"))) continue;
-		FStop S{ FVector(FCString::Atof(*P[0]), FCString::Atof(*P[1]), FCString::Atof(*P[2])), FRotator(FCString::Atof(*P[3]), FCString::Atof(*P[4]), 0.f), P.Num() > 5 ? P[5] : TEXT("stop"), P.Num() > 6 && P[6] == TEXT("F") };
+		FStop S{ FVector(FCString::Atof(*P[0]), FCString::Atof(*P[1]), FCString::Atof(*P[2])), FRotator(FCString::Atof(*P[3]), FCString::Atof(*P[4]), 0.f), P.Num() > 5 ? P[5] : TEXT("stop"), P.Num() > 6 && P[6].Contains(TEXT("F")), P.Num() > 6 && P[6].Contains(TEXT("L")) };
 		Stops.Add(S);
 	}
 	UE_LOG(LogTemp, Log, TEXT("NLDebugTour: %d stops"), Stops.Num());
@@ -2227,11 +2327,16 @@ void ANLPlayerCharacter::NLDebugTour()
 		TM.SetTimer(H1, FTimerDelegate::CreateWeakLambda(this, [this, S]()
 		{
 			SetActorLocation(S.Loc, false, nullptr, ETeleportType::TeleportPhysics);
-			// 7. sütun F: bu durakta el feneri açık
+			// 7. sütun F: bu durakta el feneri açık, L: tam o anda şimşek çakar
 			if (Flashlight->IsOn() != S.bFlash) Flashlight->Toggle();
 			GetCharacterMovement()->StopMovementImmediately();
 			if (Controller) Controller->SetControlRotation(S.Rot);
 		}), 0.5f + i * 2.5f, false);
+		if (S.bLightning)
+		{
+			FTimerHandle H3;
+			TM.SetTimer(H3, FTimerDelegate::CreateWeakLambda(this, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("NLDebugLightning")); }), 2.23f + i * 2.5f, false);
+		}
 		TM.SetTimer(H2, FTimerDelegate::CreateWeakLambda(this, [this, S]()
 		{
 			UE_LOG(LogTemp, Log, TEXT("NLDebugShots: tour %s"), *S.Name);
@@ -2974,18 +3079,26 @@ extern RENDERCORE_API uint32 GGameThreadTime;
 
 void ANLPlayerCharacter::NLDebugPerf()
 {
-	struct FStop { const TCHAR* Name; float X, Y, Pitch, Yaw; };
-	static const FStop Stops[] = {
+	struct FStop { const TCHAR* Name; float X, Y, Pitch, Yaw, Z = 0.f; };
+	static const FStop MainStops[] = {
+		{ TEXT("dock"),              500.f, 4200.f, 0.f, -100.f, 290.f },
+		{ TEXT("path to house"),     100.f, 1700.f, -3.f, -75.f },
+		{ TEXT("forest"),           -700.f, -1500.f, 0.f, 0.f },
+		{ TEXT("house yard"),        700.f, 1100.f, 0.f, -90.f },
+		{ TEXT("inside house"),     1100.f, -500.f, -5.f, 170.f, 1520.f },
+	};
+	static const FStop AdaStops[] = {
 		{ TEXT("dock"),            -2850.f, 2950.f, 0.f, -60.f },
 		{ TEXT("path to lighthouse"), -1500.f, 2000.f, 2.f, -40.f },
 		{ TEXT("forest"),           1582.f, -2500.f, 2.f, -90.f },
 		{ TEXT("lighthouse yard"),    54.f, -500.f, 6.f, -60.f },
 		{ TEXT("inside cabin"),    -2819.f, 3195.f, 4.f, -127.f },
 	};
+	const FStop* Stops = GetWorld()->GetMapName().Contains(TEXT("MainLevel")) ? MainStops : AdaStops;
 	if (!Flashlight->IsOn()) Flashlight->Toggle();
 	FTimerManager& TM = GetWorldTimerManager();
 	const float Step = 6.f;
-	for (int32 i = 0; i < UE_ARRAY_COUNT(Stops); ++i)
+	for (int32 i = 0; i < UE_ARRAY_COUNT(AdaStops); ++i)
 	{
 		const FStop S = Stops[i];
 		const float T0 = 2.f + i * Step;
@@ -2996,26 +3109,28 @@ void ANLPlayerCharacter::NLDebugPerf()
 			FCollisionQueryParams Q(SCENE_QUERY_STAT(NLPerf), false, this);
 			float Z = GetActorLocation().Z;
 			if (GetWorld()->LineTraceSingleByChannel(Hit, FVector(S.X, S.Y, 5000.f), FVector(S.X, S.Y, -2000.f), ECC_Visibility, Q)) Z = Hit.ImpactPoint.Z + 100.f;
+			if (S.Z > 0.f) Z = S.Z;
 			SetActorLocation(FVector(S.X, S.Y, Z), false, nullptr, ETeleportType::TeleportPhysics);
 			if (Controller) Controller->SetControlRotation(FRotator(S.Pitch, S.Yaw, 0.f));
 		}), T0, false);
 		// 2.5 sn otursun, sonra 2 sn boyunca ölç
 		TM.SetTimer(H2, FTimerDelegate::CreateWeakLambda(this, [this, S]()
 		{
-			struct FAcc { double Frame = 0, Game = 0, Draw = 0, Gpu = 0; int32 N = 0; double Start = 0; };
+			struct FAcc { double Frame = 0, Game = 0, Draw = 0, Gpu = 0, Worst = 0; int32 N = 0; double Start = 0; };
 			TSharedRef<FAcc> A = MakeShared<FAcc>();
 			A->Start = FPlatformTime::Seconds();
 			const FString Name = S.Name;
 			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([A, Name](float Dt)
 			{
 				A->Frame += Dt * 1000.0;
+				A->Worst = FMath::Max(A->Worst, Dt * 1000.0);
 				A->Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
 				A->Draw += FPlatformTime::ToMilliseconds(GRenderThreadTime);
 				A->Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
 				A->N++;
 				if (FPlatformTime::Seconds() - A->Start < 2.0) return true;
-				UE_LOG(LogTemp, Log, TEXT("NLPerf: %-20s frame %.1f ms (%.0f fps) | game %.1f | draw %.1f | gpu %.1f"),
-					*Name, A->Frame / A->N, 1000.0 / (A->Frame / A->N), A->Game / A->N, A->Draw / A->N, A->Gpu / A->N);
+				UE_LOG(LogTemp, Log, TEXT("NLPerf: %-20s frame %.1f ms (%.0f fps) | game %.1f | draw %.1f | gpu %.1f | worst %.1f"),
+					*Name, A->Frame / A->N, 1000.0 / (A->Frame / A->N), A->Game / A->N, A->Draw / A->N, A->Gpu / A->N, A->Worst);
 				return false;
 			}));
 		}), T0 + 2.5f, false);
@@ -3036,7 +3151,7 @@ void ANLPlayerCharacter::NLDebugPerf()
 		}
 	}
 	FTimerHandle HQ;
-	TM.SetTimer(HQ, FTimerDelegate::CreateWeakLambda(this, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); }), 2.f + UE_ARRAY_COUNT(Stops) * Step + 1.f, false);
+	TM.SetTimer(HQ, FTimerDelegate::CreateWeakLambda(this, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); }), 2.f + UE_ARRAY_COUNT(AdaStops) * Step + 1.f, false);
 }
 
 void ANLPlayerCharacter::NLDebugGenShots()
@@ -3313,6 +3428,8 @@ void ANLPlayerCharacter::NLDebugCamUI()
 	At(12.6f, [Shot]() { Shot(TEXT("95 hovering left arrow 2s")); });
 	At(13.0f, [MoveTo]() { MoveTo(800.f, 500.f); });
 	At(13.5f, [Shot]() { Shot(TEXT("96 mouse away")); });
+	At(14.0f, [this]() { OnSpace(); });
+	At(14.35f, [this, Shot]() { ANLSecurityDesk* D = CurrentDesk.Get(); ANLSecurityCamera* C = D ? D->GetActiveCamera() : nullptr; UE_LOG(LogTemp, Log, TEXT("NLTest 97 light: %s"), C ? *C->GetName() : TEXT("-")); Shot(TEXT("97 camera light")); });
 	At(14.5f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
 }
 

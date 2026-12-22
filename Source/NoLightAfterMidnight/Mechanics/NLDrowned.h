@@ -70,8 +70,8 @@ protected:
 	// Kaçarken en fazla bu kadar koşar, sonra kaybolur (sn)
 	UPROPERTY(EditAnywhere, Category = "NL|Movement") float RunOffMaxTime = 8.f;
 	// Jumpscare: yakaladıktan sonra yüzün kameraya ne kadar daha yaklaştığı (cm) ve bakışın sarsılma şiddeti (derece)
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareLunge = 16.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareCameraShake = 1.6f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareLunge = 19.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareCameraShake = 2.5f;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimMontage> AppearMontage;
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimMontage> CoverFaceMontage;
@@ -84,7 +84,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") float FallbackJumpscareDuration = 1.5f;
 
 	// Jumpscare'de yüz kameranın kaç cm önünde olur
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareDistance = 55.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareDistance = 50.f;
 	// Yüzü kameranın tam karşısına getirmek için kullanılan kemik (UE mankeninde "head")
 	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") FName HeadBoneName = TEXT("head");
 	// Kafa kemiği kafatasının dibindedir; yüzün ortası ekranın ortasına gelsin diye kemik bu kadar aşağıda tutulur

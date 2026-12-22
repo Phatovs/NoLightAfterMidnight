@@ -2,6 +2,8 @@
 #include "TwoBoneIK.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
+#include "Engine/SkeletalMesh.h"
+#include "NLCreatureLooks.h"
 
 namespace NLBones
 {
@@ -35,6 +37,83 @@ void UNLBodyRigComponent::SetDriver(USkeletalMeshComponent* InDriver)
 {
 	Driver = InDriver;
 	if (Driver && HasBegunPlay()) AddTickPrerequisiteComponent(Driver);
+}
+
+static void NLRefPoseCS(const FReferenceSkeleton& Skel, TArray<FTransform>& Out)
+{
+	const TArray<FTransform>& Local = Skel.GetRefBonePose();
+	Out.SetNum(Local.Num());
+	for (int32 i = 0; i < Local.Num(); ++i)
+	{
+		const int32 Parent = Skel.GetParentIndex(i);
+		Out[i] = Parent == INDEX_NONE ? Local[i] : Local[i] * Out[Parent];
+	}
+}
+
+bool UNLBodyRigComponent::ApplyCreatureLook(const FNLCreatureLook& Look)
+{
+	if (Look.Mesh.IsNull()) return false;
+	USkeletalMesh* M = Look.Mesh.LoadSynchronous();
+	if (!M)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("NLCreatureLook: %s could not be loaded, keeping the mannequin"), *Look.Mesh.ToString());
+		return false;
+	}
+	const FReferenceSkeleton& Skel = M->GetRefSkeleton();
+	for (const FName Bone : { NLBones::Pelvis, NLBones::Spine1, NLBones::Head, NLBones::ThighL, NLBones::CalfL, NLBones::FootL, NLBones::ThighR, NLBones::CalfR, NLBones::FootR,
+		NLBones::UpperArmL, NLBones::LowerArmL, NLBones::HandL, NLBones::UpperArmR, NLBones::LowerArmR, NLBones::HandR })
+	{
+		if (Skel.FindBoneIndex(Bone) != INDEX_NONE) continue;
+		UE_LOG(LogTemp, Warning, TEXT("NLCreatureLook: %s has no bone '%s' (needs the Epic mannequin skeleton), keeping the mannequin"), *M->GetName(), *Bone.ToString());
+		return false;
+	}
+	SetSkinnedAssetAndUpdate(M);
+	EmptyOverrideMaterials();
+	bRetarget = true;
+	RetargetSource.Reset();
+	LookScale = Look.Height / FMath::Max(float(M->GetImportedBounds().BoxExtent.Z) * 2.f, 1.f);
+	SetRelativeScale3D(FVector(LookScale));
+	UE_LOG(LogTemp, Log, TEXT("NLCreatureLook: %s uses %s, scale %.2f"), *GetNameSafe(GetOwner()), *M->GetName(), LookScale);
+	return true;
+}
+
+void UNLBodyRigComponent::CopyPoseRetargeted()
+{
+	USkinnedAsset* Src = Driver->GetSkinnedAsset();
+	if (!Src || !GetSkinnedAsset()) return;
+	const FReferenceSkeleton& Skel = GetSkinnedAsset()->GetRefSkeleton();
+	if (RetargetSource.Get() != Src)
+	{
+		RetargetSource = Src;
+		NLRefPoseCS(Skel, LookRefCS);
+		NLRefPoseCS(Src->GetRefSkeleton(), DriverRefCS);
+		DriverBone.SetNum(Skel.GetNum());
+		for (int32 i = 0; i < Skel.GetNum(); ++i) DriverBone[i] = Src->GetRefSkeleton().FindBoneIndex(Skel.GetBoneName(i));
+	}
+	const TArray<FTransform>& Pose = Driver->GetComponentSpaceTransforms();
+	const TArray<FTransform>& Local = Skel.GetRefBonePose();
+	if (BoneSpaceTransforms.Num() != Skel.GetNum()) return;
+	const int32 PelvisIndex = Skel.FindBoneIndex(NLBones::Pelvis);
+	TArray<FTransform> CS;
+	CS.SetNum(Skel.GetNum());
+	for (int32 i = 0; i < Skel.GetNum(); ++i)
+	{
+		const int32 Parent = Skel.GetParentIndex(i);
+		CS[i] = Parent == INDEX_NONE ? Local[i] : Local[i] * CS[Parent];
+		const int32 D = DriverBone[i];
+		if (!bHoldStandPose && Pose.IsValidIndex(D) && DriverRefCS.IsValidIndex(D))
+		{
+			// Sürücü kemiği duruş pozundan ne kadar döndüyse model de o kadar döner
+			CS[i].SetRotation((Pose[D].GetRotation() * DriverRefCS[D].GetRotation().Inverse() * LookRefCS[i].GetRotation()).GetNormalized());
+			if (i == PelvisIndex)
+			{
+				const float Ratio = LookRefCS[i].GetLocation().Z / FMath::Max(DriverRefCS[D].GetLocation().Z, 1.f);
+				CS[i].SetLocation(LookRefCS[i].GetLocation() + (Pose[D].GetLocation() - DriverRefCS[D].GetLocation()) * Ratio);
+			}
+		}
+		BoneSpaceTransforms[i] = Parent == INDEX_NONE ? CS[i] : CS[i].GetRelativeTransform(CS[Parent]);
+	}
+	MarkRefreshTransformDirty();
 }
 
 void UNLBodyRigComponent::SetCanState(bool bShow, float GrabAlpha, const FVector& InCanWorldLocation)
@@ -94,7 +173,8 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	using namespace NLBones;
 
 	// 1) Yürüme/durma animasyonunu kopyala
-	CopyPoseFromSkeletalComponent(Driver);
+	if (bRetarget) CopyPoseRetargeted();
+	else CopyPoseFromSkeletalComponent(Driver);
 
 	const FVector Up = FVector::UpVector;
 	const FRotator YawRot(0.f, GetOwner()->GetActorRotation().Yaw, 0.f);

@@ -131,10 +131,10 @@ Jeneratör arızası ve şalter atması aynı anda olmaz. Biri arızalıyken ya 
 Test: `NLDebugFuseIn 4` + `NLDebugGeneratorIn 6` → şalter atar, jeneratör arızası ertelenir.
 
 ## Etkileşim işaretleri
-- Etkileşimli her nesnenin (masa, jeneratör, şalter, şarj, bidon) üstünde **7 m**'den itibaren yarı saydam koyu bir yuvarlak belirir; yaklaştıkça netleşir.
+- Etkileşimli her nesnenin (masa, jeneratör, şalter, şarj, bidon) üstünde dışarıda **3,2 m**'den, çatı altında **2,1 m**'den itibaren yarı saydam koyu bir yuvarlak yavaşça belirir. Aynı anda en çok **2** işaret görünür: önce bakılan, sonra bakış yönüne ve oyuncuya en yakın olan.
 - Nesneye bakınca (E menzilinde) yuvarlak büyür, içinde **E** ve yanında eylem yazısı çıkar ("Switch power off" gibi). Yan yana nesnelerde sadece bakılanda E olur, diğerleri yuvarlak kalır.
 - Bilgi yazılarında ("Generator - Fuel: 50%") E çıkmaz. Duvar arkasındaki, alınmış ya da kullanılamayan nesnelerde işaret görünmez. Masada, tamirde, eğilirken gizlenir.
-- Ayarlar: HUD > **NL|Interact** (Marker Show Distance, Marker Size / Focused Size, Marker Height Offset, Marker Fill).
+- Ayarlar: HUD > **NL|Interact** (Marker Show Distance, Marker Indoor Show Distance, Marker Fade Distance, Marker Max Visible, Marker Size / Focused Size, Marker Height Offset, Marker Fill).
 - `NLDebugShots5`: uzak/yakın işaretlerin arayüzlü ekran görüntülerini alır.
 
 ## Runner: tamir hatası
@@ -382,6 +382,61 @@ Kod: `NLMotherHouse` (olay yöneticisi, evin ortasına konur), `NLTeddyBear` (E 
 - Süre azaldıkça stamina vinyeti (ekran kenarları) kararır ve nefesle birlikte atar; ortası hiç kararmaz (**Max Darkness**). Sürenin yarısına doğru stamina bitince gelen hırıltılı nefes (`breath_exhausted_loop`) yükselir. Çocuğa yaklaştıkça (**Warn Radius**) ağlama tizleşir ve yükselir.
 - Olay sadece gece aktifken, oyuncu yürürken (masada / tamirde değilken) ve Koşucu kovalamıyorken başlar.
 - Görünüş yer tutucu: çocuk 0,58 ölçekli Quinn mankeni (ayakta durma animasyonu + hıçkırma sarsıntısı; **Cry Animation** verilirse o oynar), anne 1,12 ölçekli koyu Quinn, ayıcık kürelerden. Ayıcığın gerçek modeli **Mesh**'e verilince küreler gizlenir.
-- Sesler (Freesound kayıtları, `CREDITS_AUDIO.md`): `child_cry_loop`, `child_calm`, `child_scream`, `mother_scream`, `mother_run_loop`, `teddy_squeak`. İçe aktarma: `Scripts/nl_import_sounds.py`.
+- **Teddy Containers** doluysa ayıcık rastgele yerine bir çekmecenin (`NLDrawer`) ya da dolabın (`NLSwingDoor`, **Cabinet Door** açık) içine saklanır: kapak kapalıyken görünmez ve alınamaz, açılınca **E** ile alınır. Her satır: Container, Offset (kabın içine göre yer), Yaw, Pitch (90 = sırtüstü yatar, alçak çekmece için).
+- `NLDrawer`: **E** ile kayan çekmece. Body'ye mesh ver, **Slide Offset** kayma yönü ve uzunluğu, **Slide Time** süresi. Sesi `door_open` / `door_close` (tiz çalınır).
+- Dolap kapağı: `NLSwingDoor`, **Cabinet Door** açık, **Auto Open Radius** 0. Mesh'in orijini menteşede olmalı.
+- **Ağlama** olay başlayınca başlar, çocuk susana ya da olay bitene kadar hiç kesilmez; çocuğun olduğu yerden gelir (**Cry Volume**, **Cry Inner Radius**, **Cry Falloff**).
+- **Annenin fısıltıları:** aynı süre içinde oyuncunun çevresinde yer değiştiren, anlaşılmayan kısık fısıltılar (`mother_whisper_1..5`). Süre azaldıkça sıklaşır, yaklaşır ve yükselir (**Whisper Sounds**, **Whisper Volume**, **Whisper Gap**).
+- Sesler (Freesound kayıtları, `CREDITS_AUDIO.md`): `child_cry_loop`, `mother_whisper_1..5`, `child_calm`, `child_scream`, `mother_scream`, `mother_run_loop`, `teddy_squeak`. İçe aktarma: `Scripts/nl_import_sounds.py`.
 - Vitrin: 19. bölme, eşyalı kulübe (yatak, dolap, masa, sandıklar, sepet) ve 6 saklanma yeri; eve girince 3–5 sn içinde başlar, 15–25 sn'de bir tekrarlar.
 - Test: `NLDebugMother 0` (başlat), `1` (süre hızla biter: kararma, nefes, çığlık, anne jumpscare), `2` (eli boş çocuğun dibine gir: çocuk jumpscare), `3` (üç ayıcığı sırayla bul, ele al, çocuğa ver; çocuk susar), `4` (elde ayıcıkla çocuğun dibinde bekle: bir şey olmamalı). Log: `NLTest mother`, `LogNLMotherHouse`, `LogNLMother`.
+
+## MainLevel (gece, yağmurlu, uçurumlu ada)
+
+`Content/Levels/MainLevel` ve `MainLevel_Data`, `Scripts/nl_build_mainlevel.py` ile kurulur: editörde **Tools > Execute Python Script...** ile bu dosyayı seç (açık level'ı önce kaydet). Kayıt: `Saved/NLMainLevel.log`.
+
+- Level bir kez kurulunca betik ona bir daha dokunmaz; elle yaptığın yerleşim silinmez. Baştan kurmak için ortam değişkeni `NL_ML_REBUILD=1` (eskisi `MainLevel_Yedek_<tarih>` adıyla kalır).
+- Evden çıkan patikalar: büyük pencereden deniz fenerine, ön kapıdan iskele merdivenine, arka kapıdan jeneratöre.
+- `SM_Light`, `SM_Lightpole` `MainLevel_Data/Mesh` içinde hazır durur, level'a konmadı. `SM_Kamera` dördüncü düzenlemede kondu.
+- Gerçekçi hali `Scripts/nl_upgrade_mainlevel.py` verir (parçaları `nl_mainlevel_ortak.py`, `_ev.py`, `_doga.py`, `_mekanik.py`). Level'ı yerinde geliştirir, önce `MainLevel_Yedek_<tarih>` alır, bittiğinde level'ı işaretler ve ikinci kez dokunmaz. Editör KAPALIYKEN, tam yolla çalıştır: `UnrealEditor-Cmd.exe <proje>.uproject -ExecutePythonScript="<tam yol>/Scripts/nl_upgrade_mainlevel.py" -unattended -nullrhi`. Kayıt: `Saved/NLMainLevelUpgrade.log`.
+- Girdileri: `SourceArt/MainLevel` (uçurum ve şarj aleti FBX'leri, `blender_mainlevel_ucurum.py` / `blender_mainlevel_sarj.py`), `Saved/NLMainLevel/FBX` ve `Saved/NLMainLevel/TexGercek` (`mainlevel_realistic_textures.py`). `Saved` git'e girmez: level hazır açılır, ama betiği yeniden çalıştırmak bu klasörleri ister.
+- Geliştirmeden önceki hale dönmek: editör kapalıyken `MainLevel_Yedek_20261222_163932` dosyasını `MainLevel.umap` adıyla geri koy. `MainLevel_Data` içindeki ortak mesh ve malzemeler yeni halinde kalır, yani görünüm birebir eskisi olmaz.
+- Ev düzenlemesi (22.12.2026): `Scripts/nl_mainlevel_ev2.py`. Tavanı 50 cm yükseltir (zeminden 315 cm), mutfaktaki çerçevesiz boşluğu duvarla kapatır, büyük mutfağı ve sobayı koyar, çekmeceleri `NLDrawer`, gardırop kapaklarını `NLSwingDoor` yapar, masanın altına 4 çekmece dizer, ayıcık yerlerini (3 çekmece, 2 gardırop) bağlar. İkinci kez çalıştırılırsa dokunmaz. Kayıt: `Saved/NLMainLevelEv2.log`. Önceki hale dönmek: editör kapalıyken `MainLevel_Yedek_20261222_181621` dosyasını `MainLevel.umap` adıyla geri koy.
+- Mutfak ve soba modelleri `Scripts/blender_mainlevel_mutfak.py` ile hazırlanır, çıktısı `SourceArt/MainLevel/Mutfak`. Kaynak: Poly Haven (polyhaven.com), hepsi CC0: scandinavian_masonry_heater, electric_stove, painted_wooden_cabinet, pot_enamel_01, vintage_electric_kettle, wooden_cutting_board, brass_pan_01. Buzdolabı projedeki V4 modeli (büyütüldü); evye, dolu duvar ve kapı üstü dolgusu betikte modellendi.
+- Ev testi: konsolda `NLDebugHouse`. Her çekmece, dolap ve kapının önüne geçip **E** ile açar kapatır, masaya oturup kalkar, iki kapıdan yürüyerek geçer, sonra oyunu kapatır. Log: `NLDebugHouse`.
+- Ladin, çim, çalı ve fener için pakettekilerin `MainLevel_Data` içindeki kopyaları ya da kendileri başvuru olarak kullanılır; `IslandBlockout/V4` ve `PN_interactiveSpruceForest` değiştirilmez.
+- Mekanikler: güvenlik masası, şarj aleti, jeneratör (arka bahçe), depo (saklanma kapısı, sigorta kutusu, benzin bidonu, pusu bölgesi), Runner, Drowned, anne ve çocuk (ev), batı penceresinin üstündeki lamba ve anahtarı.
+- Kameralar: `SM_Kamera`'yı level'a koyman yeter (merceği modelin +Y yönüdür). Oyun başlarken masa bütün kameraları kendisi bulur ve en çok 5 tanesini haritaya bağlar; betik çalıştırmak gerekmez. İsteğe bağlı: aktörün adını `KAM_<EKRAN ADI>` yaparsan ekranda o ad çıkar. `Scripts/nl_mainlevel_kameralar.py` (modeli kalıcı kameraya çevirir) hâlâ çalışır. Kamera yokken Drowned gelecek yer bulamaz.
+- Ölçüm (RTX 4050 6 GB, 1920x1080): iskele 82, patika 63, ev içi 66, fener önü 75, orman 58 FPS. (Gündüz hali.) `NLDebugClimb` diğer adanın fenerine göre yazıldı.
+- Yerleşim `Scripts/mainlevel_layout.py`, modüler parçalar `Scripts/blender_mainlevel_kit.py`, dokular `Scripts/mainlevel_textures.py` ile üretilir; FBX ve doku paketi `Saved/NLMainLevel` altındadır (git'e girmez).
+
+### MainLevel, üçüncü düzenleme (22.12.2026, `Scripts/nl_mainlevel_ev3.py`)
+
+Editör kapalıyken `-ExecutePythonScript` ile çalışır, önce `MainLevel_Yedek_<tarih>` alır, tekrar çalıştırılabilir, elle taşınanları yerinde bırakır. Kayıt: `Saved/NLMainLevelEv3.log`.
+
+- **Sigorta kutusu kapağı:** `SM_Panel_Kapak`, `SM_Panel`'in menteşesi kolun karşı kenarına alınmış kopyasıdır (`blender_mainlevel_panel.py`). Boyu, dokusu ve açıklığı aynı; ilk model silinmedi.
+- **Masa:** çekmeceler oturmaktan önce gelir. **Sit** yalnız sandalyeye ya da monitöre bakınca çıkar. Test: `NLDebugDesk`.
+- **Eskitme:** `M_ML_PBR_Eski` malzemesi, `M_ML_PBR` ile aynı dokuların üstüne kenar aşınması, çizik, leke ve köşe kiri ekler; dokuların kendisi değişmez. Ayar, `MainLevel_Data/Materials` altındaki `MI_*` içindedir: `Wear` (0 yeni, 1 eski), `EdgeWear`, `Grime`, `Stain`, `Scratch`, `Fade`, `Foot` (dipteki kir), `ChipColor`. Bir nesneyi eski haline döndürmek: `Wear` = 0 ya da Parent = `M_ML_PBR`. Maskeler `blender_mainlevel_asinma.py`, ortak doku `mainlevel_asinma_dokusu.py` ile üretilir (`SourceArt/MainLevel/Eskitme`).
+- **Şarj istasyonu:** `SM_MLR_SarjIstasyonu` (`blender_mainlevel_sarj_istasyonu.py`, 1900 üçgen). Kutunun kaynağı Poly Haven "Power Box 01" (Rico Cilliers, Yann Kervran), CC0: https://polyhaven.com/a/power_box_01. Beşik, kablo ve gösterge betikte modellendi.
+- **Jeneratörün SPACE barı** üstündeki siyah levhada: `NLGenerator` > `bUseRepairPanel`, `RepairPanelTransform`, `RepairPanelSize`, `RepairPanelGlow`. Kapalıyken ya da levha görünmüyorken bar eskisi gibi ekranda çıkar. Süre ve zorluk değişmedi. Test: `NLDebugRepairPanel`.
+- **Jumpscare:** Runner ve Drowned uzaklık 55 > 50, atılma 16 > 19, sarsıntı 1.6 > 2.5; anne ve çocuk 52 > 49, 18 > 20, 2 > 3, yakalama çığlığı 0.8 > 1.0; Lurker 70 > 62, titreme 1.5 > 2.5, yeni sarsıntı 2.5; hepsinde 8 derecelik kısa görüş daralması. Sesler `nl_ses_guclendir.py` ile yükseltildi (ortalama +2 ile +5 dB, kırpılma yok). Test: `NLDebugScare 0..4` (Runner, Drowned, anne, çocuk, Lurker).
+- **Canavar modeli takmak:** Project Settings > Game > **NL Creature Looks**: Runner, Drowned, Mother, Saboteur için `Mesh` ve `Height`. Model, Epic mankeni kemik adlarını (pelvis, spine_01, head, thigh_l, upperarm_l...) kullanan bir Skeletal Mesh olmalı; Fab sayfasında "Rigged to Epic / UE4 / UE5 skeleton" yazanlar uyar. Animasyonlar, hız ve çarpışma aynı kalır. Çocuk ve Lurker bu listede yok; Lurker'ın kendi `SkeletalBody` yuvası var.
+
+### MainLevel, dördüncü düzenleme: korku atmosferi (22.12.2026, `Scripts/nl_mainlevel_atmosfer.py`)
+
+Editör kapalıyken `-ExecutePythonScript` ile çalışır, önce `MainLevel_Yedek_<tarih>` alır, tekrar çalıştırılabilir. Bütün sayılar betiğin başındaki **`ATM`** sözlüğünde. Level'da `SM_Kamera` varsa kameralara dokunmaz (betiğin kendi kameralarını yeniden koymak için ortam değişkeni `NL_KAMERA_YENILE=1`). Önceki hale dönmek: editör kapalıyken `MainLevel_Yedek_20261222_222157` dosyasını `MainLevel.umap` adıyla geri koy.
+
+- **Gece ve sis:** `ML_Gunes` artık ay ışığı, `ML_GokIsigi`, `ML_Sis`, `ML_PostProcess` (pozlama sabit). Daha aydınlık: `exposure_bias` artır. Daha sisli: `fog_density`.
+- **Yağmur ve şimşek:** `ML_Hava` (`NLWeatherDirector`), bütün geceler yağmurlu. Çatı altında yağmaz, içeride sesi boğuklaşır. Şimşek 20–55 sn'de bir (`LightningGapMin` / `LightningGapMax`), en çok 2 yumuşak parlama (`LightningMaxPulses`, `LightningRise`, `LightningPulseGap`: ışığa duyarlılık için sert yanıp sönme yok), gök gürültüsü 1–3 sn sonra. Görünen çakma: `bVisibleBolt`. Hemen denemek: konsolda `NLDebugLightning`.
+- **Islak yüzey:** `M_MLR_Zemin`, `M_MLR_Kaya`, `M_MLR_Kit` malzemelerinde `IslakPuruz` ve `IslakRenk` (1 = kuru).
+- **Ev:** iki sıcak tavan ışığı; biri ara sıra titrer. Bir ışığı titretmek için aktöre `NLFlicker` etiketi ver (`NLLampFlicker`).
+- **Fener:** `NLLighthouse_Huzme` dönen ışık huzmesi.
+- **Ağlama ve fısıltı sesleri:** kaynaklar ve lisanslar `CREDITS_AUDIO.md` içinde (hepsi CC0). Freesound asıl dosyalar için giriş istediğinden herkese açık yüksek kaliteli MP3 önizlemelerinden hazırlandı: `nl_ses_aglama_fisilti.py <wav klasörü> <çıktı klasörü>`.
+- **Kameralar:** `KAM_01_BACK_DOOR`, `KAM_02_LIGHTHOUSE`, `KAM_03_GENERATOR`, `KAM_04_FRONT_YARD`, `KAM_05_DOCK`; yerleri masadaki haritaya göre (kuzey yukarı, YOU = ev). Baştaki sayı sırayı belirler, ekranda çıkmaz. Aynı ad aktörün etiketinde (Tags) de durur: paketlenmiş oyunda ad oradan okunur. Elle taşıyabilir, çevirebilirsin; Boğulmuş kameranın 6,5 m önüne gelir, orası boş zemin olsun. Karanlıkta görüntü: masa > `AutoCameraNightBoost` (büyük = aydınlık, 0 = eski otomatik hali).
+- **Test:** `NLDebugCamFeeds` (beş kamera, ışıksız ve ışıklı), `NLDebugTour` (7. sütun `F` el feneri, `L` şimşek), `NLDebugPerf` (artık MainLevel'ı da ölçer, en uzun kareyi yazar), `NLDebugMother 3` (olay boyunca ağlama kesilmiyor mu). Açılışa `-NLQuiet` eklenirse sesler çalışır ama duyulmaz.
+
+### MainLevel, mutfak düzeltmesi (22.12.2026, `Scripts/nl_mainlevel_ev4.py`)
+
+- **Lavabo:** ortadaki siyah levha dolabın iç bölmesiydi, teknenin kapladığı yerden kesildi (`blender_mainlevel_mutfak.py`, `SM_MLK_Evye`).
+- **Buzdolabı:** sağdaki dikey kulp silindi. `MainLevel_Data/Mutfak/SM_ML_Buzdolabi`, V4 modelinin kopyasıdır (`blender_mainlevel_buzdolabi.py`); kulpun izleri doku kopyalarından silindi (`mainlevel_buzdolabi_dokusu.py`). V4 dosyaları değişmedi.
+- `nl_mainlevel_ev3.py` yeniden çalıştırılırsa ardından bunu da çalıştır: ev3 buzdolabına eski dokuları geri verir.

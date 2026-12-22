@@ -58,9 +58,9 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UNLBodyRigComponent> BodyRig;
 
 	// Yakalama jumpscare ayarları (Boğulmuş ile aynı hareket)
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareDistance = 55.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareLunge = 16.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareCameraShake = 1.6f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareDistance = 50.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareLunge = 19.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareCameraShake = 2.5f;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Runner") float ChaseSpeed = 250.f;   // oyuncunun yürüme hızının (280) biraz altında: kaçılabilir
 	// 0 = süresiz: oyuncu bir odaya kapanana (ya da yakalanana) kadar kovalar

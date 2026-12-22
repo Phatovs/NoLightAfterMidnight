@@ -6,6 +6,8 @@
 #include "Camera/CameraComponent.h"
 #include "Components/StaticMeshComponent.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
 #include "Components/ArrowComponent.h"
 #include "Components/AudioComponent.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -96,13 +98,118 @@ void ANLSecurityDesk::BeginPlay()
 		MonitorAudio->SetSound(MonitorHumLoop);
 	}
 
-	Cameras.RemoveAll([](const TObjectPtr<ANLSecurityCamera>& Cam) { return Cam == nullptr; });
+	EnsureCameras();
 	ActiveIndex = 0;
 
 	// Başlangıç durumunu sessizce uygula
 	if (MonitorMID) MonitorMID->SetScalarParameterValue(PowerParam, IsPowered() ? 1.f : 0.f);
 	if (IsPowered()) MonitorAudio->Play();
 	RefreshFeed();
+}
+
+ANLSecurityCamera* ANLSecurityDesk::AdoptCameraModel(AActor* Model, UStaticMeshComponent* ModelMesh, bool bLensAlongY)
+{
+	// Mercek: SM_Kamera +Y'ye bakar (mercek modelin 22 cm önünde, 26 cm üstünde), SM_NL_SecurityCam +X'e
+	const FTransform T = ModelMesh->GetComponentTransform();
+	const FVector Lens = T.TransformPosition(bLensAlongY ? FVector(0.f, 22.f, 26.f) : FVector::ZeroVector);
+	const FVector Look = T.GetUnitAxis(bLensAlongY ? EAxis::Y : EAxis::X);
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	P.bDeferConstruction = true;
+	ANLSecurityCamera* Cam = GetWorld()->SpawnActor<ANLSecurityCamera>(ANLSecurityCamera::StaticClass(), FTransform(Look.Rotation(), Lens), P);
+	if (!Cam) return nullptr;
+	Cam->SetupFromModel(ModelMesh, T);
+	Cam->SetNightVisionBoost(AutoCameraNightBoost);
+	Cam->FinishSpawning(FTransform(Look.Rotation(), Lens));
+	Cam->PlaceDrownedSpawn(Model);
+	// Yerine çalışan kamera geçti
+	Model->SetActorHiddenInGame(true);
+	Model->SetActorEnableCollision(false);
+	return Cam;
+}
+
+void ANLSecurityDesk::EnsureCameras()
+{
+	if (bCamerasReady) return;
+	bCamerasReady = true;
+	Cameras.RemoveAll([](const TObjectPtr<ANLSecurityCamera>& Cam) { return Cam == nullptr; });
+	if (Cameras.Num() > 0 || !bAutoFindCameras) return;
+
+	struct FFound { AActor* Actor; UStaticMeshComponent* Mesh; bool bY; FString Name; };
+	TArray<FFound> Found;
+	for (TActorIterator<AActor> It(GetWorld()); It; ++It)
+	{
+		if (It->IsA<ANLSecurityCamera>()) { Found.Add({ *It, nullptr, false, FString() }); continue; }
+		const AStaticMeshActor* S = Cast<AStaticMeshActor>(*It);
+		UStaticMeshComponent* C = S ? S->GetStaticMeshComponent() : nullptr;
+		if (!C || !C->GetStaticMesh() || S->IsHidden()) continue;
+		const FString MeshName = C->GetStaticMesh()->GetName();
+		if (MeshName == TEXT("SM_Kamera")) Found.Add({ *It, C, true, FString() });
+		else if (MeshName == TEXT("SM_NL_SecurityCam")) Found.Add({ *It, C, false, FString() });
+	}
+	for (FFound& F : Found)
+	{
+#if WITH_EDITOR
+		F.Name = F.Actor->GetActorLabel();
+#else
+		F.Name = F.Actor->GetName();
+#endif
+		// Etiket (Tags: "KAM_01_ARKA_KAPI") varsa o geçerli: paketlenmiş oyunda da aynı sıra ve ad
+		for (const FName& Tag : F.Actor->Tags)
+		{
+			if (Tag.ToString().StartsWith(TEXT("KAM_"))) F.Name = Tag.ToString();
+		}
+	}
+	Found.Sort([](const FFound& A, const FFound& B) { return A.Name < B.Name; });
+	for (const FFound& F : Found)
+	{
+		if (Cameras.Num() >= MapCameraCount)
+		{
+			UE_LOG(LogTemp, Warning, TEXT("NLSecurityDesk: more than %d cameras in the level, '%s' is not connected"), MapCameraCount, *F.Name);
+			continue;
+		}
+		const int32 Number = Cameras.Num() + 1;
+		ANLSecurityCamera* Cam = F.Mesh ? AdoptCameraModel(F.Actor, F.Mesh, F.bY) : Cast<ANLSecurityCamera>(F.Actor);
+		if (!Cam) continue;
+		if (F.Mesh || Cam->GetLocationLabel().IsEmpty())
+		{
+			FString Label = F.Name.StartsWith(TEXT("KAM_")) ? F.Name.Mid(4) : FString::Printf(TEXT("CAMERA %d"), Number);
+			// Başındaki sıra numarası (KAM_01_...) haritadaki kutuyu belirler, ekranda yazmaz
+			int32 Cut = 0;
+			while (Cut < Label.Len() && FChar::IsDigit(Label[Cut])) ++Cut;
+			if (Cut > 0 && Label.Mid(Cut).StartsWith(TEXT("_"))) Label = Label.Mid(Cut + 1);
+			Label = Label.Replace(TEXT("_"), TEXT(" ")).ToUpper();
+			Cam->SetNames(FString::Printf(TEXT("Cam%02d"), Number), Label);
+		}
+		Cameras.Add(Cam);
+		UE_LOG(LogTemp, Log, TEXT("NLSecurityDesk: camera %d connected: %s at %s"), Number, *F.Name, *Cam->GetActorLocation().ToCompactString());
+	}
+	if (Cameras.Num() == 0) UE_LOG(LogTemp, Warning, TEXT("NLSecurityDesk: no cameras in the level (place SM_Kamera models)"));
+}
+
+void ANLSecurityDesk::GetSitTargets(TArray<FBox>& Out) const
+{
+	for (const UStaticMeshComponent* C : { ChairSeat.Get(), ChairBack.Get(), MonitorMesh.Get() })
+	{
+		if (C && C->GetStaticMesh()) Out.Add(C->Bounds.GetBox());
+	}
+}
+
+bool ANLSecurityDesk::IsMonitor(const UPrimitiveComponent* Comp) const
+{
+	return Comp && Comp == MonitorMesh;
+}
+
+bool ANLSecurityDesk::IsChair(const UPrimitiveComponent* Comp) const
+{
+	return Comp && (Comp == ChairSeat || Comp == ChairBack);
+}
+
+bool ANLSecurityDesk::GetMarkerPoint(FVector& OutPoint) const
+{
+	const FBox Chair = ChairSeat->Bounds.GetBox();
+	OutPoint = FVector(Chair.GetCenter().X, Chair.GetCenter().Y, Chair.Max.Z + 8.f);
+	return true;
 }
 
 void ANLSecurityDesk::Interact(ANLPlayerCharacter* Player)

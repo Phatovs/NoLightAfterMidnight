@@ -1,6 +1,7 @@
 #include "NLMother.h"
 #include "NLDefaults.h"
 #include "NLBodyRigComponent.h"
+#include "NLCreatureLooks.h"
 #include "NLGameMode.h"
 #include "NLPlayerCharacter.h"
 #include "AIController.h"
@@ -104,6 +105,10 @@ void ANLMother::SetLook(bool bChild, float Scale)
 	bAsChild = bChild;
 	// Boy: ayaklar yerinde kalır (bileşenin kökü ayak hizasında)
 	GetMesh()->SetRelativeScale3D(FVector(Scale));
+	// Seçilmiş bir model varsa yalnız anne onunla görünür; çocuk mankende kalır
+	const bool bLook = !bChild && BodyRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Mother);
+	if (bLook) return;
+	if (BodyRig->HasCreatureLook()) BodyRig->ClearCreatureLook(GetMesh()->GetSkeletalMeshAsset());
 	BodyRig->SetRelativeScale3D(FVector(Scale));
 	for (int32 i = 0; i < BodyRig->GetNumMaterials(); ++i)
 	{
@@ -218,7 +223,7 @@ void ANLMother::StartGrab()
 	if (T) T->Die();
 	UGameplayStatics::PlaySound2D(this, KillSound);
 	if (bAsChild) UGameplayStatics::PlaySound2D(this, ChildScreamSound ? ChildScreamSound.Get() : ScreamSound.Get(), 1.f, ChildScreamSound ? 1.f : 1.35f);
-	else UGameplayStatics::PlaySound2D(this, ScreamSound, 0.8f, 1.15f);
+	else UGameplayStatics::PlaySound2D(this, ScreamSound, 1.f, 1.15f);
 
 	Grab.Distance = JumpscareDistance;
 	Grab.Lunge = JumpscareLunge;

@@ -131,6 +131,18 @@ public:
 	UFUNCTION(Exec) void NLDebugLurker();
 	// Anne: 0 olayı başlat, 1 süre dolar (kararma, nefes, anne), 2 eli boş çocuğun dibine gir (çocuk jumpscare), 3 üç ayıcığı bul ve ver, 4 elde ayıcıkla çocuğun dibinde bekle (NLMotherHouse.cpp)
 	UFUNCTION(Exec) void NLDebugMother(int32 TestMode);
+	// Ev: her çekmece, dolap ve kapının önüne geçip artı + E ile açar / kapatır, masaya oturup kalkar, iki kapıdan yürüyerek geçer (NLDrawer.cpp)
+	UFUNCTION(Exec) void NLDebugHouse();
+	// Masa odağı: masanın çevresindeki gerçek duruşlardan her çekmece, sandalye ve monitör
+	UFUNCTION(Exec) void NLDebugDesk();
+	// Jeneratör panelindeki SPACE barı
+	UFUNCTION(Exec) void NLDebugRepairPanel();
+	// Test: masaya oturup bütün kameraları sırayla gösterir (normal + kamera ışığı)
+	UFUNCTION(Exec) void NLDebugCamFeeds();
+	// Jumpscare görüntüsü: 0 Runner, 1 Boğulmuş, 2 Anne, 3 çocuk, 4 Lurker
+	UFUNCTION(Exec) void NLDebugScare(int32 Which);
+	// Feneri şarj istasyonuna bırakır, geri alır
+	UFUNCTION(Exec) void NLDebugCharger();
 	// Duvar anahtarı: önüne gelip E ile basar; tuşun basılı hali, dışarıdaki lambanın yanışı ve tuşun geri dönüşü
 	UFUNCTION(Exec) void NLDebugWallSwitch();
 	// Test: artı ve odak (dibinde, yanında, boşlukta) arayüzlü ekran görüntüleri
@@ -230,6 +242,8 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float InteractDistance = 280.f;
 	// Artı nesnenin dışında kalsa da bu açı (derece) kadar yakınsa nesne seçilir (küçük nesneler kolay hedeflensin)
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float InteractAimTolerance = 7.f;
+	// Masanın tablasına bakarken çekmecenin seçilmesi için bakış çizgisine en fazla uzaklığı (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Player") float DeskDrawerSnap = 60.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float WalkSpeed = 280.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float MouseSensitivity = 0.6f;
 

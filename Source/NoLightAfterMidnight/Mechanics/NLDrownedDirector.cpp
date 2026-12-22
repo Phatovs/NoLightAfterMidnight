@@ -41,6 +41,7 @@ void ANLDrownedDirector::BeginPlay()
 
 	if (Desk)
 	{
+		Desk->EnsureCameras();   // masadan önce başlamış olabilir
 		for (ANLSecurityCamera* Cam : Desk->GetCameras())
 		{
 			if (Cam) Cam->OnFlashed.AddDynamic(this, &ANLDrownedDirector::HandleCameraFlashed);

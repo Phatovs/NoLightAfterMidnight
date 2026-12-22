@@ -36,7 +36,7 @@ Tüm sesler freesound.org kayıtlarından kırpılıp düzenlendi. CC BY lisansl
 - charger_dock: "Clip In.wav" by slappy13, https://freesound.org/s/151778/
 - charger_undock: "Power Cord Unplug 1_2" by Joao_Janz, https://freesound.org/s/477641/
 - child_calm: "Sniffles_07.wav" by deleted_user_2104797, https://freesound.org/s/346681/
-- child_cry_loop: "3-Year-Old crying.WAV" by 20011884, https://freesound.org/s/457611/
+- child_cry_loop: "Female Child Crying.m4a" by Mpuddler, https://freesound.org/people/Mpuddler/sounds/684941/ (CC0 1.0)
 - computer_off: "CRT TV Turn Off" by Qvantor, https://freesound.org/s/881762/
 - day_end: "ambient waves pad" by deleted_user_11009121, https://freesound.org/s/512786/
 - day_end: "birds-nature-outdoors-190512_0058S12 091-098 072-091.wav" by Gerent, https://freesound.org/s/558730/
@@ -81,6 +81,8 @@ Tüm sesler freesound.org kayıtlarından kırpılıp düzenlendi. CC BY lisansl
 - lurker_static_loop: "Radio tuning-static-interference" by quantumriver, https://freesound.org/s/552160/
 - monitor_hum_loop: "Analog video hum 2" by LukaCafuka, https://freesound.org/s/799662/
 - mother_run_loop: "barefoot hall running" by Splushionsindasky, https://freesound.org/s/397333/
+- mother_whisper_1, _2, _3: "indistinctwhispering.wav" by BlueSiren, https://freesound.org/people/BlueSiren/sounds/377743/ (CC0 1.0)
+- mother_whisper_4, _5: "Oniric Voices" by IENBA, https://freesound.org/people/IENBA/sounds/701052/ (CC0 1.0)
 - mother_scream: "Scream Of A Woman" by synth2, https://freesound.org/s/721498/
 - player_death: "Male Death 4" by scorpion67890, https://freesound.org/s/396801/
 - power_down: "Power Down" by noirenex, https://freesound.org/s/159399/

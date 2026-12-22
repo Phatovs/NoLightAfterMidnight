@@ -10,6 +10,7 @@
 #include "Camera/PlayerCameraManager.h"
 #include "Kismet/GameplayStatics.h"
 #include "NLBodyRigComponent.h"
+#include "NLCreatureLooks.h"
 #include "Engine/SkeletalMesh.h"
 #include "Animation/AnimSequenceBase.h"
 #include "NavigationSystem.h"
@@ -62,6 +63,7 @@ void ANLDrowned::BeginPlay()
 		BodyRig->SetSkinnedAssetAndUpdate(Body);
 	}
 	BodyRig->SetRelativeLocationAndRotation(GetMesh()->GetRelativeLocation(), GetMesh()->GetRelativeRotation());
+	BodyRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Drowned);
 	BodyRig->SetDriver(GetMesh());
 	BodyRig->GetPoseInput().bHoldFlashlight = false;
 
@@ -283,11 +285,17 @@ void ANLDrowned::ApproachTo(const FTransform& SpawnTransform)
 	TArray<FVector> Points;
 	if (Nav && Nav->ProjectPointToNavigation(Spot, SpotNav, FVector(150.f, 150.f, 400.f)))
 	{
-		for (float Dist = ApproachDistance; Dist >= ApproachDistance * 0.35f && Points.Num() == 0; Dist -= ApproachDistance * 0.2f)
+		// Tam gerisi kapalıysa (uçurum, jeneratör) yanlardan dene: ışınlanmaktansa çaprazdan koşarak gelsin
+		for (const float Angle : { 0.f, 30.f, -30.f, 60.f, -60.f, 90.f, -90.f })
 		{
-			FNavLocation StartNav;
-			if (!Nav->ProjectPointToNavigation(Spot + Back * Dist, StartNav, FVector(500.f, 500.f, 800.f))) continue;
-			FindRoute(StartNav.Location, SpotNav.Location, Points);
+			const FVector Dir = Back.RotateAngleAxis(Angle, FVector::UpVector);
+			for (float Dist = ApproachDistance; Dist >= ApproachDistance * 0.35f && Points.Num() == 0; Dist -= ApproachDistance * 0.2f)
+			{
+				FNavLocation StartNav;
+				if (!Nav->ProjectPointToNavigation(Spot + Dir * Dist, StartNav, FVector(500.f, 500.f, 800.f))) continue;
+				FindRoute(StartNav.Location, SpotNav.Location, Points);
+			}
+			if (Points.Num() >= 2) break;
 		}
 	}
 	if (Points.Num() < 2)

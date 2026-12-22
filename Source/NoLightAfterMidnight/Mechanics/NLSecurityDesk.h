@@ -35,6 +35,17 @@ public:
 
 	virtual void Interact(ANLPlayerCharacter* Player) override;
 	virtual FText GetInteractPrompt(const ANLPlayerCharacter* Player) const override;
+	// Oturma işareti sandalyenin üstünde
+	virtual bool GetMarkerPoint(FVector& OutPoint) const override;
+
+	// Oturmak için bakılacak yerler: yalnız sandalye ve monitör (masanın kendisi değil; orası çekmecelerin)
+	void GetSitTargets(TArray<FBox>& Out) const;
+	bool IsMonitor(const UPrimitiveComponent* Comp) const;
+	bool IsChair(const UPrimitiveComponent* Comp) const;
+	float GetMonitorCaseRadius() const { return MonitorCaseRadius; }
+
+	// Kameralar listesi boşsa level'daki kameraları bulup bağlar (BeginPlay sırası önemli olmasın diye herkes çağırabilir)
+	void EnsureCameras();
 
 	UFUNCTION(BlueprintCallable, Category = "NL|Desk") void SwitchToCamera(int32 Index);
 	UFUNCTION(BlueprintCallable, Category = "NL|Desk") void NextCamera();
@@ -80,11 +91,17 @@ protected:
 	// Sandalye oturağının zeminden yüksekliği ve masa üstü yüksekliği (cm)
 	UPROPERTY(EditAnywhere, Category = "NL|Desk") float SeatHeight = 48.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Desk") float DeskSurfaceHeight = 76.f;
+	// Monitörün kasası ayrı bir modelse: ekranın bu kadar yakınına (cm) bakmak monitöre bakmak sayılır
+	UPROPERTY(EditAnywhere, Category = "NL|Desk") float MonitorCaseRadius = 55.f;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UAudioComponent> MonitorAudio;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UNLPowerConsumerComponent> PowerConsumer;
 
 	// Sahnedeki 5 kamerayı sırayla buraya ekleyin (CAM 01..CAM 05; kamera haritasındaki sırayla)
 	UPROPERTY(EditInstanceOnly, Category = "NL|Desk") TArray<TObjectPtr<ANLSecurityCamera>> Cameras;
+
+	// Liste boşsa: level'daki NLSecurityCamera'lar ve elle konmuş kamera modelleri (SM_Kamera, SM_NL_SecurityCam) oyun başında kendiliğinden bağlanır.
+	// Aktörün adı KAM_ISKELE gibi başlıyorsa monitörde ISKELE yazar (yalnız editörden oynarken; paketlenmiş oyunda CAMERA 1..5)
+	UPROPERTY(EditAnywhere, Category = "NL|Desk") bool bAutoFindCameras = true;
 
 	// Boş bırakılırsa oyun başında otomatik oluşturulur
 	UPROPERTY(EditAnywhere, Category = "NL|Desk") TObjectPtr<UTextureRenderTarget2D> FeedRenderTarget;
@@ -111,4 +128,8 @@ private:
 	TObjectPtr<UMaterialInstanceDynamic> MonitorMID;
 
 	void RefreshFeed();
+	bool bCamerasReady = false;
+	// Kendiliğinden bağlanan kameraların gece görüşü kazancı (EV); gece level'ında yükselt
+	UPROPERTY(EditAnywhere, Category = "NL|Desk", meta = (ClampMin = "0", ClampMax = "8")) float AutoCameraNightBoost = 0.f;
+	ANLSecurityCamera* AdoptCameraModel(AActor* Model, class UStaticMeshComponent* ModelMesh, bool bLensAlongY);
 };

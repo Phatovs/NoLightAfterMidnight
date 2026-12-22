@@ -148,7 +148,12 @@ void ANLLurker::Tick(float DeltaSeconds)
 		const FVector Fwd = JumpscareCamRot.Vector();
 		const float Dist = JumpscareDistance - 30.f * FMath::Sin(FMath::Min(T * 3.f, 1.f) * HALF_PI);
 		const FVector Shake(FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f), FMath::FRandRange(-1.f, 1.f));
-		const FVector EyeTarget = JumpscareCamLoc + Fwd * Dist + Shake * 1.5f;
+		const FVector EyeTarget = JumpscareCamLoc + Fwd * Dist + Shake * JumpscareTremble;
+		if (APlayerController* PC = UGameplayStatics::GetPlayerController(this, 0))
+		{
+			const float S = JumpscareCameraShake * FMath::Min(T * 6.f, 1.f);
+			PC->SetControlRotation(JumpscareCamRot + FRotator(FMath::Sin(JumpscareTimer * 47.f) * S, FMath::Cos(JumpscareTimer * 41.f) * S, FMath::Sin(JumpscareTimer * 29.f) * S * 0.6f));
+		}
 		SetActorRotation(FRotator(0.f, JumpscareCamRot.Yaw + 180.f, 0.f));
 		SetActorLocation(EyeTarget - (EyePoint->GetComponentLocation() - GetActorLocation()));
 		return;

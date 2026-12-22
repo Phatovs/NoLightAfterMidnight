@@ -21,6 +21,7 @@
 #include "Misc/DateTime.h"
 #include "NLInteractable.h"
 #include "NLHideDoor.h"
+#include "NLAmbienceDirector.h"
 #include "EngineUtils.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Engine/GameViewportClient.h"
@@ -676,7 +677,8 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	const bool bRepairing = Mode == ENLPlayerMode::Repairing && RepairGen;
 	const ANLHideDoor* HoldDoor = Mode == ENLPlayerMode::HoldingDoor ? Player->GetHoldDoor() : nullptr;
 	const bool bDoorCheck = HoldDoor && HoldDoor->IsCheckWindowOpen();
-	SetShown(RepairPanel, bRepairing || bDoorCheck);
+	// Jeneratörün kendi üstündeki panel kullanılıyorsa ekrandaki bar çıkmaz
+	SetShown(RepairPanel, (bRepairing && !RepairGen->IsRepairPanelInUse()) || bDoorCheck);
 	if (RepairLabel)
 	{
 		RepairLabel->SetText(FText::FromString(bDoorCheck ? TEXT("HOLD THE DOOR!  press [SPACE] in the zone") : TEXT("REPAIRING...  press [SPACE] in the green zone")));
@@ -835,27 +837,30 @@ void UNLHUDWidget::TickInteractMarkers(float InDeltaTime, const ANLPlayerCharact
 	// Ekranın görünür alanında mı (kenarlardan biraz pay)
 	auto IsOnScreen = [&ViewSize](const FVector2D& P) { return P.X > 30.f && P.Y > 30.f && P.X < ViewSize.X - 30.f && P.Y < ViewSize.Y - 30.f; };
 
+	const TActorIterator<ANLAmbienceDirector> Amb(GetWorld());
+	const float ShowDistance = Amb && Amb->GetIndoorAlpha() > 0.5f ? MarkerIndoorShowDistance : MarkerShowDistance;
+
+	// 1) Hangi işaretler görünebilir
+	TArray<FInteractMarker*, TInlineAllocator<32>> Candidates;
 	for (FInteractMarker& M : Markers)
 	{
 		AActor* Target = M.Target.Get();
-		UImage* Circle = M.Circle.Get();
-		UTextBlock* Key = M.Key.Get();
-		UTextBlock* Label = M.Label.Get();
-		if (!Target || !Circle || !Key || !Label) continue;
-
-		float WantAlpha = 0.f;
-		FVector2D ScreenPos = FVector2D::ZeroVector;
+		float& WantAlpha = M.WantAlpha;
+		FVector2D& ScreenPos = M.ScreenPos;
+		WantAlpha = 0.f;
+		if (!Target) continue;
 		const INLInteractable* I = Cast<INLInteractable>(Target);
 
 		if (bActive && !Target->IsHidden() && I && I->CanInteract(Player))
 		{
 			// Nesnenin üst yüzeyinin biraz üstü
 			const FBox Box = Target->GetComponentsBoundingBox();
-			const FVector Point(Box.GetCenter().X, Box.GetCenter().Y, Box.Max.Z + MarkerHeightOffset);
+			FVector Point(Box.GetCenter().X, Box.GetCenter().Y, Box.Max.Z + MarkerHeightOffset);
+			I->GetMarkerPoint(Point);
 			const float Dist = FVector::Dist(CamLoc, Point);
 			const bool bInFront = FVector::DotProduct((Point - CamLoc).GetSafeNormal(), CamFwd) > 0.1f;
 
-			if (Dist < MarkerShowDistance && bInFront)
+			if ((Dist < ShowDistance || Target == Focused) && bInFront)
 			{
 				// Duvarın arkasındaysa gösterme
 				FHitResult Hit;
@@ -867,7 +872,7 @@ void UNLHUDWidget::TickInteractMarkers(float InDeltaTime, const ANLPlayerCharact
 				if (!bBlocked && PC->ProjectWorldLocationToScreen(Point, Pixel, true) && IsOnScreen(Pixel))
 				{
 					ScreenPos = Pixel / ViewportScale;
-					WantAlpha = FMath::Clamp((MarkerShowDistance - Dist) / FMath::Max(MarkerFadeDistance, 1.f), 0.f, 1.f);
+					WantAlpha = Target == Focused ? 1.f : FMath::Clamp((ShowDistance - Dist) / FMath::Max(MarkerFadeDistance, 1.f), 0.f, 1.f);
 				}
 			}
 
@@ -877,7 +882,27 @@ void UNLHUDWidget::TickInteractMarkers(float InDeltaTime, const ANLPlayerCharact
 				ScreenPos = ViewCenter / ViewportScale - FVector2D(0.f, 58.f);
 				WantAlpha = 1.f;
 			}
+			// Bakılan her zaman ilk; sonra bakış yönüne ve oyuncuya yakın olan
+			M.Score = Target == Focused ? -1.f : Dist * (2.f - FVector::DotProduct((Point - CamLoc).GetSafeNormal(), CamFwd));
 		}
+		if (WantAlpha > 0.f) Candidates.Add(&M);
+	}
+
+	// 2) En fazla MarkerMaxVisible tanesi kalır (görünenler titremesin diye biraz öncelikli)
+	Candidates.Sort([](const FInteractMarker& A, const FInteractMarker& B) { return A.Score * (A.Alpha > 0.5f ? 0.9f : 1.f) < B.Score * (B.Alpha > 0.5f ? 0.9f : 1.f); });
+	for (int32 i = FMath::Max(MarkerMaxVisible, 1); i < Candidates.Num(); ++i) Candidates[i]->WantAlpha = 0.f;
+
+	// 3) Çiz
+	for (FInteractMarker& M : Markers)
+	{
+		AActor* Target = M.Target.Get();
+		UImage* Circle = M.Circle.Get();
+		UTextBlock* Key = M.Key.Get();
+		UTextBlock* Label = M.Label.Get();
+		if (!Target || !Circle || !Key || !Label) continue;
+		const INLInteractable* I = Cast<INLInteractable>(Target);
+		const float WantAlpha = M.WantAlpha;
+		const FVector2D ScreenPos = M.ScreenPos;
 
 		// Bakılan nesne: büyür, içinde E; yanında eylem yazısı. Bilgi yazısında ("[E]" yok) E çıkmaz.
 		const bool bFocused = WantAlpha > 0.f && Target == Focused;

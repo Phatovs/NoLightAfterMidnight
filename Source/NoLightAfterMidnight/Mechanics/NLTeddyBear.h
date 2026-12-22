@@ -10,6 +10,7 @@ class UStaticMeshComponent;
 class USceneComponent;
 class USoundBase;
 class ANLMotherHouse;
+class UStaticMesh;
 
 /**
  * Anne olayında evin bir köşesine saklanır (ANLMotherHouse yerleştirir, ayıcıklar sırayla çıkar).
@@ -31,7 +32,11 @@ public:
 
 	// Ev, ayıcığı yerleştirir / gizler
 	void PlaceAt(const FVector& FloorLocation, float Yaw);
+	// Çekmece / dolap içine sakla: Parent'a bağlanır, onunla birlikte kayar. Container açılana kadar alınamaz.
+	void PlaceInside(AActor* InContainer, USceneComponent* Parent, const FVector& LocalOffset, const FRotator& LocalRotation);
 	void Hide();
+	// Yer tutucu yerine bu model görünür (Yaw: modelin yüzünü +X'e çeviren açı)
+	void SetModel(UStaticMesh* Model, float Yaw);
 	// Oyuncunun eline al: kameraya bağlanır (HeldOffset / HeldRotation / HeldScale)
 	void AttachToHolder(USceneComponent* Camera);
 	// Çocuğa verildi: çocuğun önüne, yere oturtulur
@@ -68,8 +73,10 @@ protected:
 private:
 	enum class EPhase : uint8 { Hidden, Placed, Held, Given };
 	EPhase Phase = EPhase::Hidden;
+	void ApplyLook();
 	void SetPartsCollision(bool bOn);
 	void Detach();
 	TWeakObjectPtr<ANLMotherHouse> House;
+	TWeakObjectPtr<AActor> Container;
 	TArray<UStaticMeshComponent*> PlaceholderParts() const;
 };

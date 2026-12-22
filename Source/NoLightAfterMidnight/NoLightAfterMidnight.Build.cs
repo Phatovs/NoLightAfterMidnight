@@ -24,7 +24,8 @@ public class NoLightAfterMidnight : ModuleRules
 			"AnimationCore",
 			"ImageWrapper",
 			"RenderCore",
-			"RHI"
+			"RHI",
+			"DeveloperSettings"
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "Landscape" });

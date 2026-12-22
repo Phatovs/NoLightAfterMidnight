@@ -38,6 +38,7 @@ class NOLIGHTAFTERMIDNIGHT_API ANLLurker : public AActor
 public:
 	ANLLurker();
 	virtual void Tick(float DeltaSeconds) override;
+	void DebugAttack() { StartAttack(); }
 
 	UFUNCTION(BlueprintPure, Category = "NL|Lurker") ENLLurkerState GetState() const { return State; }
 	UFUNCTION(BlueprintPure, Category = "NL|Lurker") int32 GetHits() const { return Hits; }
@@ -98,7 +99,10 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Rules") float EyeHeight = 175.f;
 
 	// --- Saldırı ---
-	UPROPERTY(EditAnywhere, Category = "NL|Attack") float JumpscareDistance = 70.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Attack") float JumpscareDistance = 62.f;
+	// Bakış sarsıntısı (derece) ve yüzün titremesi (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Attack") float JumpscareCameraShake = 2.5f;
+	UPROPERTY(EditAnywhere, Category = "NL|Attack") float JumpscareTremble = 2.5f;
 	UPROPERTY(EditAnywhere, Category = "NL|Attack") float JumpscareDuration = 1.4f;
 
 	// --- Animasyon (iskeletli model gelince) ---

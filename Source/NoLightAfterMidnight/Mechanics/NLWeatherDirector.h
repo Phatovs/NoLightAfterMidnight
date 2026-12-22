@@ -64,6 +64,19 @@ public:
 	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") float LightningGapMin = 35.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") float LightningGapMax = 80.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") float LightningIntensity = 4.f;
+	// Açık: şimşek gölge düşürür; evin içine yalnızca pencerelerden girer
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") bool bLightningShadows = false;
+	// Şimşekte sis ve ufuk bu kadar parlar (0 = parlamaz)
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") float LightningFogGlow = 0.f;
+	// Bir şimşekte en fazla kaç parlama olur ve iki parlama arası (sn). Işığa duyarlı oyuncular için az ve seyrek tutulur.
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning", meta = (ClampMin = "1", ClampMax = "3")) int32 LightningMaxPulses = 3;
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") FVector2D LightningPulseGap = FVector2D(0.12f, 0.2f);
+	// Parlamanın açılma süresi (sn; 0 = bir anda)
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") float LightningRise = 0.f;
+	// Gökte görünen yıldırım kolu (uzakta, oyuncunun baktığı tarafa yakın)
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") bool bVisibleBolt = false;
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") float BoltDistance = 9000.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Weather|Lightning") TObjectPtr<UMaterialInterface> BoltMaterial;
 
 	bool IsRaining() const { return bRaining; }
 	// Test: yağmuru elle aç/kapat, hemen şimşek çaktır
@@ -77,6 +90,8 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Drops;
 	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> DropMID;
 	UPROPERTY(Transient) TObjectPtr<UDirectionalLightComponent> Flash;
+	UPROPERTY(Transient) TObjectPtr<UInstancedStaticMeshComponent> Bolt;
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> BoltMID;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> RainAudio;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> RoofAudio;
 	UPROPERTY(Transient) TObjectPtr<UExponentialHeightFogComponent> Fog;
@@ -93,7 +108,9 @@ private:
 	bool bRaining = false;
 	float Intensity = 0.f;      // 0..1, yağmurun şiddeti (açılıp kapanırken)
 	float BaseFogDensity = -1.f;
+	FLinearColor BaseFogColor = FLinearColor::Black;
 	float LightningTimer = 0.f;
+	float FlashWorstFrame = 0.f;   // ölçüm: şimşek sırasında en uzun kare (sn)
 	float FlashTime = -1.f;     // şimşek başladığından beri geçen süre (<0: yok)
 	TArray<float> FlashPulses;  // şimşeğin titreme anları
 	float PendingThunderTime = -1.f;
@@ -105,5 +122,6 @@ private:
 	void RespawnDrop(FDrop& D, const FVector& Center, bool bAnyHeight);
 	void UpdateDrops(float DeltaSeconds, const FVector& Center);
 	void UpdateLightning(float DeltaSeconds);
+	void BuildBolt(float LightYaw);
 	void UpdateAudio(float DeltaSeconds);
 };

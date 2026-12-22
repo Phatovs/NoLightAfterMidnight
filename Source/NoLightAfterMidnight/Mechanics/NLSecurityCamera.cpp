@@ -76,6 +76,32 @@ void ANLSecurityCamera::BeginPlay()
 	if (PanMotorLoop) PanAudio->SetSound(PanMotorLoop);
 }
 
+void ANLSecurityCamera::SetupFromModel(const UStaticMeshComponent* Model, const FTransform& ModelWorld)
+{
+	CameraMesh->SetMobility(EComponentMobility::Movable);
+	CameraMesh->SetStaticMesh(Model->GetStaticMesh());
+	for (int32 i = 0; i < Model->GetNumMaterials(); ++i) CameraMesh->SetMaterial(i, Model->GetMaterial(i));
+	CameraMesh->SetRelativeTransform(ModelWorld.GetRelativeTransform(GetActorTransform()));
+}
+
+void ANLSecurityCamera::PlaceDrownedSpawn(const AActor* Ignore)
+{
+	const FVector P = GetActorLocation();
+	const FVector F = GetActorForwardVector().GetSafeNormal2D();
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NLCamGround), false, this);
+	Q.AddIgnoredActor(Ignore);
+	// Önü boşluğa / denize bakıyorsa daha yakın bir yer dene
+	for (const float Dist : { 650.f, 500.f, 350.f, 800.f })
+	{
+		const FVector X = P + F * Dist;
+		FHitResult Hit;
+		if (!GetWorld()->LineTraceSingleByChannel(Hit, X + FVector(0.f, 0.f, 50.f), X - FVector(0.f, 0.f, 4000.f), ECC_Visibility, Q) || Hit.ImpactPoint.Z < 120.f) continue;
+		DrownedSpawnPoint->SetWorldLocationAndRotation(Hit.ImpactPoint + FVector(0.f, 0.f, 90.f), (-F).Rotation());
+		return;
+	}
+	UE_LOG(LogTemp, Warning, TEXT("NLSecurityCamera: %s has no ground in front of it"), *GetNameSafe(this));
+}
+
 void ANLSecurityCamera::ApplyCCTVLook()
 {
 	if (!bApplyCCTVLook) return;
@@ -192,6 +218,13 @@ void ANLSecurityCamera::SetFeedActive(bool bActive, UTextureRenderTarget2D* Targ
 
 void ANLSecurityCamera::TickFeed(float DeltaSeconds)
 {
+	if (NightVisionBoost > 0.f && bApplyCCTVLook)
+	{
+		const float Lit = FMath::Sqrt(FMath::Clamp(DefenseLight->Intensity / FMath::Max(FlashPeakIntensity, 1.f), 0.f, 1.f));
+		// Sabit pozlama: otomatik olan kamera değişince saniyelerce alışırdı
+		SceneCapture->PostProcessSettings.AutoExposureMethod = EAutoExposureMethod::AEM_Manual;
+		SceneCapture->PostProcessSettings.AutoExposureBias = FMath::Lerp(NightVisionBoost, FMath::Min(NightVisionBoost, 2.f), Lit);
+	}
 	if (!bFeedActive || !SceneCapture->TextureTarget || !PowerConsumer->IsPowered()) return;
 	float Dist = 0.f;
 	bool bSeen = true;
@@ -296,4 +329,11 @@ FRotator ANLSecurityCamera::GetBaseViewRotation() const
 bool ANLSecurityCamera::IsPowered() const
 {
 	return PowerConsumer && PowerConsumer->IsPowered();
+}
+
+void ANLSecurityCamera::SetNightVisionBoost(float EV)
+{
+	NightVisionBoost = EV;
+	// Pozlama ayarının görüntüye işlemesi için çekim durumu saklanmalı (kare kare çekimde varsayılan: saklanmaz)
+	SceneCapture->bAlwaysPersistRenderingState = EV > 0.f;
 }

@@ -32,7 +32,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "NL|Door") float OpenAngle = 95.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Door") float SwingTime = 0.7f;
 	UPROPERTY(EditAnywhere, Category = "NL|Door") bool bStartOpen = false;
+	// 0: kendiliğinden açılmaz (dolap kapakları)
 	UPROPERTY(EditAnywhere, Category = "NL|Door") float AutoOpenRadius = 170.f;
+	// Dolap kapağı: ipucu "cabinet" der, açılırken oyuncuyu itmez
+	UPROPERTY(EditAnywhere, Category = "NL|Door") bool bCabinetDoor = false;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> OpenSound;
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> CloseSound;

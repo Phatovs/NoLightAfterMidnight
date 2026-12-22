@@ -1,9 +1,11 @@
 #include "NLMotherHouse.h"
 #include "NLDefaults.h"
+#include "NLDrawer.h"
 #include "NLGameMode.h"
 #include "NLMother.h"
 #include "NLPlayerCharacter.h"
 #include "NLRunner.h"
+#include "NLSwingDoor.h"
 #include "NLTeddyBear.h"
 #include "Animation/AnimationAsset.h"
 #include "Animation/AnimInstance.h"
@@ -13,10 +15,15 @@
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/StaticMesh.h"
 #include "Engine/World.h"
+#include "AudioDevice.h"
+#include "Misc/CommandLine.h"
+#include "Misc/Parse.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "NavigationSystem.h"
+#include "Sound/SoundAttenuation.h"
 #include "TimerManager.h"
 #include "UObject/ConstructorHelpers.h"
 
@@ -27,10 +34,21 @@ ANLMotherHouse::ANLMotherHouse()
 	// Varsayılan sesler (Content/Audio/NL)
 	NL_DEFAULT_SOUND(CryLoop, "child_cry_loop");
 	NL_DEFAULT_SOUND(CalmSound, "child_calm");
+	static const TCHAR* WhisperPaths[] = {
+		TEXT("/Game/Audio/NL/mother_whisper_1.mother_whisper_1"), TEXT("/Game/Audio/NL/mother_whisper_2.mother_whisper_2"),
+		TEXT("/Game/Audio/NL/mother_whisper_3.mother_whisper_3"), TEXT("/Game/Audio/NL/mother_whisper_4.mother_whisper_4"),
+		TEXT("/Game/Audio/NL/mother_whisper_5.mother_whisper_5") };
+	for (const TCHAR* Path : WhisperPaths)
+	{
+		ConstructorHelpers::FObjectFinderOptional<USoundBase> Finder(Path);
+		if (Finder.Get()) WhisperSounds.Add(Finder.Get());
+	}
 	NL_DEFAULT_SOUND(DreadLoop, "breath_exhausted_loop");
 
 	PrimaryActorTick.bCanEverTick = true;
 	TeddyClass = ANLTeddyBear::StaticClass();
+	static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> TeddyFinder(TEXT("/Game/Levels/MainLevel_Data/Mesh/SM_Ayicik.SM_Ayicik"));
+	TeddyMesh = TeddyFinder.Get();
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	RootComponent = Root;
@@ -73,12 +91,43 @@ ANLMotherHouse::ANLMotherHouse()
 	DreadAudio->bAllowSpatialization = false;   // oyuncunun kendi nefesi
 }
 
+bool ANLMotherHouse::IsCryAudible() const
+{
+	return CryAudio && CryAudio->IsPlaying();
+}
+
 void ANLMotherHouse::BeginPlay()
 {
 	Super::BeginPlay();
 
 	ChildMesh->SetRelativeScale3D(FVector(ChildScale));
 	if (CryLoop) CryAudio->SetSound(CryLoop);
+	// Konumlu: oyuncu sesten çocuğun yerini bulur, uzaklaştıkça kısılır ve boğuklaşır
+	{
+		CryAudio->bOverrideAttenuation = true;
+		FSoundAttenuationSettings& A = CryAudio->AttenuationOverrides;
+		A.bAttenuate = true;
+		A.bSpatialize = true;
+		A.AttenuationShape = EAttenuationShape::Sphere;
+		A.AttenuationShapeExtents = FVector(CryInnerRadius, 0.f, 0.f);
+		A.FalloffDistance = CryFalloff;
+		A.DistanceAlgorithm = EAttenuationDistanceModel::NaturalSound;
+		A.dBAttenuationAtMax = -40.f;
+		A.bAttenuateWithLPF = true;
+		A.LPFRadiusMin = 500.f;
+		A.LPFRadiusMax = CryFalloff;
+		A.LPFFrequencyAtMin = 20000.f;
+		A.LPFFrequencyAtMax = 2500.f;
+	}
+	WhisperAttenuation = NewObject<USoundAttenuation>(this);
+	{
+		FSoundAttenuationSettings& A = WhisperAttenuation->Attenuation;
+		A.bAttenuate = true;
+		A.bSpatialize = true;
+		A.AttenuationShape = EAttenuationShape::Sphere;
+		A.AttenuationShapeExtents = FVector(150.f, 0.f, 0.f);
+		A.FalloffDistance = 1500.f;
+	}
 	if (DreadLoop) DreadAudio->SetSound(DreadLoop);
 
 	// Çocuğun ayakları aktörün altındaki zemine
@@ -149,6 +198,8 @@ void ANLMotherHouse::ResetEvent()
 	HeldTeddy = nullptr;
 	TeddiesGiven = 0;
 	UsedSpots.Reset();
+	UsedContainers.Reset();
+	ActiveContainer = nullptr;
 	TimeLeft = 0.f;
 	Warn = 0.f;
 }
@@ -178,7 +229,9 @@ void ANLMotherHouse::StartEventNow()
 	TimeLeft = TimeLimit;
 	SobTime = 0.f;
 	CryAudio->SetPitchMultiplier(1.f);
+	CryAudio->SetVolumeMultiplier(0.75f * CryVolume);
 	CryAudio->Play();
+	WhisperTimer = 4.f;
 	SetState(ENLMotherState::Crying);
 }
 
@@ -195,15 +248,55 @@ ANLTeddyBear* ANLMotherHouse::GetFreeTeddy()
 	if (T)
 	{
 		T->SetHouse(this);
+		T->SetModel(TeddyMesh, TeddyMeshYaw);
 		Teddies.Add(T);
 	}
 	return T;
+}
+
+bool ANLMotherHouse::IsContainerOpen(const AActor* Container)
+{
+	if (const ANLDrawer* D = Cast<ANLDrawer>(Container)) return D->IsOpen();
+	if (const ANLSwingDoor* S = Cast<ANLSwingDoor>(Container)) return S->IsOpen();
+	return true;
+}
+
+void ANLMotherHouse::OpenContainer(AActor* Container)
+{
+	if (ANLDrawer* D = Cast<ANLDrawer>(Container)) D->SetOpen(true);
+	else if (ANLSwingDoor* S = Cast<ANLSwingDoor>(Container)) S->SetOpen(true);
+}
+
+bool ANLMotherHouse::PlaceTeddyInContainer(ANLTeddyBear* Teddy)
+{
+	// Önce kapalı ve bu olayda kullanılmamış olanlar; yoksa kullanılmamış, o da yoksa herhangi biri
+	TArray<const FNLTeddyContainer*> Best;
+	int32 BestScore = -1;
+	for (const FNLTeddyContainer& C : TeddyContainers)
+	{
+		if (!C.Container) continue;
+		const int32 Score = (UsedContainers.Contains(C.Container.Get()) ? 0 : 2) + (IsContainerOpen(C.Container) ? 0 : 1);
+		if (Score > BestScore) { BestScore = Score; Best.Reset(); }
+		if (Score == BestScore) Best.Add(&C);
+	}
+	if (Best.Num() == 0) return false;
+
+	const FNLTeddyContainer& Pick = *Best[FMath::RandRange(0, Best.Num() - 1)];
+	const ANLDrawer* Drawer = Cast<ANLDrawer>(Pick.Container);
+	Teddy->PlaceInside(Pick.Container, Drawer ? static_cast<USceneComponent*>(Drawer->GetBody()) : Pick.Container->GetRootComponent(), Pick.Offset, FRotator(Pick.Pitch, Pick.Yaw, 0.f));
+	ActiveTeddy = Teddy;
+	ActiveContainer = Pick.Container.Get();
+	UsedContainers.Add(Pick.Container.Get());
+	UE_LOG(LogNLMotherHouse, Log, TEXT("NLMotherHouse: teddy %d/%d hidden inside %s"), TeddiesGiven + 1, TeddyCount, *Pick.Container->GetName());
+	return true;
 }
 
 bool ANLMotherHouse::PlaceTeddy()
 {
 	ANLTeddyBear* Teddy = GetFreeTeddy();
 	if (!Teddy) return false;
+	ActiveContainer = nullptr;
+	if (PlaceTeddyInContainer(Teddy)) return true;
 
 	const FVector Child = GetChildLocation();
 	// Önceki ayıcıkların yerine (1,5 m yakınına) saklanmasın; başka yer kalmadıysa olur
@@ -347,7 +440,7 @@ void ANLMotherHouse::Fail(const TCHAR* Why)
 	UE_LOG(LogNLMotherHouse, Log, TEXT("NLMotherHouse: failed (%s), the mother is coming"), Why);
 	SetState(ENLMotherState::Attacking);
 	CryAudio->SetPitchMultiplier(1.2f);
-	CryAudio->SetVolumeMultiplier(1.4f);
+	CryAudio->SetVolumeMultiplier(1.4f * CryVolume);
 
 	ANLPlayerCharacter* P = GetPlayer();
 	ANLMother* M = ANLMother::GetOrSpawn(GetWorld());
@@ -394,10 +487,46 @@ void ANLMotherHouse::UpdateDread(float DeltaSeconds)
 	}
 }
 
+void ANLMotherHouse::UpdateWhispers(float DeltaSeconds, float Progress)
+{
+	const ANLPlayerCharacter* P = GetPlayer();
+	const bool bActive = State == ENLMotherState::Crying && P && P->GetMode() != ENLPlayerMode::Dead;
+	if (IsValid(WhisperAudio) && WhisperAudio->IsPlaying())
+	{
+		if (!bActive)
+		{
+			WhisperAudio->FadeOut(0.4f, 0.f);
+			WhisperAudio = nullptr;
+			return;
+		}
+		WhisperYaw += WhisperTurn * DeltaSeconds;
+		WhisperAudio->SetWorldLocation(P->GetPawnViewLocation() + FRotator(0.f, WhisperYaw, 0.f).Vector() * WhisperDistance);
+		return;
+	}
+	if (!bActive || WhisperSounds.Num() == 0) return;
+	WhisperTimer -= DeltaSeconds;
+	if (WhisperTimer > 0.f) return;
+	WhisperTimer = FMath::Lerp(WhisperGap.X, WhisperGap.Y, Progress) * FMath::FRandRange(0.6f, 1.4f);
+
+	int32 Index = FMath::RandRange(0, WhisperSounds.Num() - 1);
+	if (WhisperSounds.Num() > 1 && Index == LastWhisper) Index = (Index + 1) % WhisperSounds.Num();
+	LastWhisper = Index;
+	// Arkadan ya da yandan başlar, oyuncunun çevresinde yavaşça kayar; süre azaldıkça yaklaşır
+	WhisperYaw = P->GetControlRotation().Yaw + 180.f + FMath::FRandRange(-100.f, 100.f);
+	WhisperTurn = FMath::FRandRange(15.f, 40.f) * (FMath::RandBool() ? 1.f : -1.f);
+	WhisperDistance = FMath::Lerp(420.f, 170.f, Progress) * FMath::FRandRange(0.8f, 1.2f);
+	const float Vol = WhisperVolume * FMath::Lerp(0.5f, 1.f, Progress) * FMath::FRandRange(0.8f, 1.f);
+	WhisperAudio = UGameplayStatics::SpawnSoundAtLocation(this, WhisperSounds[Index],
+		P->GetPawnViewLocation() + FRotator(0.f, WhisperYaw, 0.f).Vector() * WhisperDistance, FRotator::ZeroRotator, Vol, FMath::FRandRange(0.9f, 1.05f), 0.f, WhisperAttenuation);
+	UE_LOG(LogNLMotherHouse, Log, TEXT("NLMotherHouse: whisper '%s' %.0f cm away, vol %.2f, next in %.1f s, cry playing=%d vol %.2f"),
+		*GetNameSafe(WhisperSounds[Index]), WhisperDistance, Vol, WhisperTimer, CryAudio->IsPlaying() ? 1 : 0, CryAudio->VolumeMultiplier);
+}
+
 void ANLMotherHouse::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	UpdateDread(DeltaSeconds);
+	UpdateWhispers(DeltaSeconds, TimeLimit > 0.f ? FMath::Clamp(1.f - TimeLeft / TimeLimit, 0.f, 1.f) : 1.f);
 
 	const ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>();
 	const bool bNight = GM && GM->IsDayActive();
@@ -463,7 +592,9 @@ void ANLMotherHouse::Tick(float DeltaSeconds)
 		Warn = FMath::FInterpTo(Warn, Near, DeltaSeconds, 5.f);
 		const float Progress = FMath::Clamp(1.f - TimeLeft / FMath::Max(TimeLimit, 1.f), 0.f, 1.f);
 		CryAudio->SetPitchMultiplier(1.f + 0.06f * Progress + 0.14f * Warn);
-		CryAudio->SetVolumeMultiplier(0.75f + 0.35f * Progress + 0.3f * Warn);
+		CryAudio->SetVolumeMultiplier((0.75f + 0.35f * Progress + 0.3f * Warn) * CryVolume);
+		// Ses motoru döngüyü bırakırsa (çok ses, uzaklık) yeniden başlat: ayıcık aranırken ağlama hiç kesilmez
+		if (CryLoop && !CryAudio->IsPlaying()) CryAudio->Play();
 
 		if (TimeLeft <= 0.f) Fail(TEXT("time is up"));
 		break;
@@ -524,7 +655,7 @@ void ANLPlayerCharacter::NLDebugMother(int32 TestMode)
 	};
 	auto Shot = [this, House](const TCHAR* Name)
 	{
-		UE_LOG(LogTemp, Log, TEXT("NLTest mother %s: state=%d timeLeft=%.1f dark=%.2f"), Name, int32(House->GetState()), House->GetTimeLeft(), House->GetScreenDarkness());
+		UE_LOG(LogTemp, Log, TEXT("NLTest mother %s: state=%d timeLeft=%.1f dark=%.2f cry=%d"), Name, int32(House->GetState()), House->GetTimeLeft(), House->GetScreenDarkness(), House->IsCryAudible() ? 1 : 0);
 		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot showui"));
 	};
 	auto At = [this](float Time, TFunction<void()> Fn)
@@ -533,6 +664,24 @@ void ANLPlayerCharacter::NLDebugMother(int32 TestMode)
 		GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
 	};
 
+	// Sesli ama hoparlörden duyulmadan denemek için: -NLQuiet
+	if (FParse::Param(FCommandLine::Get(), TEXT("NLQuiet")))
+	{
+		if (FAudioDeviceHandle Dev = GetWorld()->GetAudioDevice()) Dev->SetTransientPrimaryVolume(0.002f);
+	}
+	// Olay boyunca ağlama kesiliyor mu: 0,1 sn'de bir bak
+	{
+		TSharedRef<int32> Seen = MakeShared<int32>(0);
+		TSharedRef<int32> Silent = MakeShared<int32>(0);
+		FTimerHandle HCry;
+		GetWorldTimerManager().SetTimer(HCry, FTimerDelegate::CreateWeakLambda(this, [House, Seen, Silent]()
+		{
+			if (House->GetState() != ENLMotherState::Crying) return;
+			++*Seen;
+			if (!House->IsCryAudible()) ++*Silent;
+			if (*Seen % 20 == 0) UE_LOG(LogTemp, Log, TEXT("NLTest mother: cry checked %d times, silent %d"), *Seen, *Silent);
+		}), 0.1f, true);
+	}
 	// Evin içine, çocuğa 2,6 m uzağa koy ve olayı başlat
 	const FVector Child = House->GetChildLocation();
 	PutAndLook(Child, 260.f, Child + FVector(0.f, 0.f, 60.f));
@@ -563,10 +712,29 @@ void ANLPlayerCharacter::NLDebugMother(int32 TestMode)
 			const float T0 = 2.f + r * 4.f;
 			At(T0, [this, House, PutAndLook]()
 			{
-				if (ANLTeddyBear* T = House->GetTeddy()) PutAndLook(T->GetActorLocation(), 110.f, T->GetActorLocation() + FVector(0.f, 0.f, 15.f));
+				// Çekmece / dolap: önüne geç, aç. Yoksa ayıcığın yanına.
+				ANLTeddyBear* T = House->GetTeddy();
+				AActor* C = House->GetTeddyContainer();
+				if (!T) return;
+				if (!C) { PutAndLook(T->GetActorLocation(), 110.f, T->GetActorLocation() + FVector(0.f, 0.f, 15.f)); return; }
+				const ANLDrawer* D = Cast<ANLDrawer>(C);
+				const FVector Front = D ? C->GetActorRotation().RotateVector(D->SlideOffset).GetSafeNormal2D() : C->GetActorRightVector();
+				ANLMotherHouse::OpenContainer(C);
+				PutAndLook(T->GetActorLocation() + Front * (D ? 130.f : 105.f), 0.f, T->GetActorLocation());
 			});
-			At(T0 + 0.5f, [Shot, r]() { Shot(*FString::Printf(TEXT("%d.1 teddy found"), r + 2)); });
-			At(T0 + 1.f, [this, House]() { if (ANLTeddyBear* T = House->GetTeddy()) T->Interact(this); });
+			At(T0 + 0.8f, [this, House]()
+			{
+				if (const ANLTeddyBear* T = House->GetTeddy()) if (Controller) Controller->SetControlRotation((T->GetComponentsBoundingBox().GetCenter() - FirstPersonCamera->GetComponentLocation()).Rotation());
+			});
+			At(T0 + 1.0f, [Shot, r]() { Shot(*FString::Printf(TEXT("%d.1 teddy found"), r + 2)); });
+			At(T0 + 1.2f, [this, House]()
+			{
+				// Gerçek yol: artı ayıcığın üstünde, E
+				ANLTeddyBear* T = House->GetTeddy();
+				if (!T) return;
+				UE_LOG(LogTemp, Log, TEXT("NLTest mother: focus on teddy=%d prompt='%s'"), GetFocusedActor() == T ? 1 : 0, *GetCurrentInteractPrompt().ToString());
+				if (GetFocusedActor() == T) OnInteract(); else T->Interact(this);
+			});
 			At(T0 + 1.6f, [Shot, r]() { Shot(*FString::Printf(TEXT("%d.2 teddy in hand"), r + 2)); });
 			At(T0 + 2.2f, [this, PutAndLook, Child]() { PutAndLook(Child, 100.f, Child + FVector(0.f, 0.f, 40.f)); });
 			At(T0 + 2.8f, [Shot, r]() { Shot(*FString::Printf(TEXT("%d.3 next to the child, holding the teddy"), r + 2)); });

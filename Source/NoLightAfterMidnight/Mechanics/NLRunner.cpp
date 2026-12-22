@@ -11,6 +11,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "Kismet/GameplayStatics.h"
 #include "NLBodyRigComponent.h"
+#include "NLCreatureLooks.h"
 #include "Engine/SkeletalMesh.h"
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
@@ -84,6 +85,7 @@ void ANLRunner::BeginPlay()
 		BodyRig->SetSkinnedAssetAndUpdate(Body);
 	}
 	BodyRig->SetRelativeLocationAndRotation(GetMesh()->GetRelativeLocation(), GetMesh()->GetRelativeRotation());
+	BodyRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Runner);
 	BodyRig->SetDriver(GetMesh());
 	FNLBodyPoseInput& In = BodyRig->GetPoseInput();
 	In.bHoldFlashlight = false;
@@ -189,7 +191,7 @@ void ANLRunner::PrepareAmbush(ANLPlayerCharacter* Target, float Delay, float Min
 	PendingDelay = FMath::Max(Delay, 0.f);
 	PendingSpawn = FindSpawnPoint(Target, MinDistance, MaxDistance);
 	// Uyarı: uzaktan gelen çığlık, mesafeden bağımsız net duyulur (oyuncuya saklanma fırsatı)
-	UGameplayStatics::PlaySound2D(this, ChaseStartScream, 0.9f);
+	UGameplayStatics::PlaySound2D(this, ChaseStartScream, 1.f);
 	UE_LOG(LogNLRunner, Log, TEXT("Runner ambush: scream, will chase in %.1f s from %s (%.0f cm)"), PendingDelay,
 		*PendingSpawn.GetLocation().ToCompactString(), FVector::Dist(PendingSpawn.GetLocation(), Target->GetActorLocation()));
 }

@@ -37,7 +37,14 @@ public:
 	UFUNCTION(BlueprintPure, Category = "NL|Camera")
 	FText GetLocationLabel() const { return LocationLabel; }
 
+	// Level'a elle konmuş kamera modelinin yerine geçer: model aynı yerde, aynı duruşta kalır (NLSecurityDesk çağırır, BeginPlay'den önce)
+	void SetupFromModel(const UStaticMeshComponent* Model, const FTransform& ModelWorld);
+	void SetNames(const FString& Name, const FString& Label) { CameraName = FText::FromString(Name); LocationLabel = FText::FromString(Label); }
+	// Boğulmuş'un belireceği yeri kameranın önündeki zemine koyar
+	void PlaceDrownedSpawn(const AActor* Ignore);
+
 	// Masa bu kamerayı monitöre bağlar/çözer
+	void SetNightVisionBoost(float EV);
 	void SetFeedActive(bool bActive, UTextureRenderTarget2D* Target, UPrimitiveComponent* Screen = nullptr);
 
 	// Işığı yakar. Elektrik yoksa veya cooldown sürüyorsa false döner.
@@ -104,6 +111,8 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "3")) float CCTVContrast = 1.3f;
 	// Karanlık sahnede görüntüyü aydınlatır (gece görüşü hissi)
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "-5", ClampMax = "8")) float CCTVExposureBias = 1.f;
+	// Gece görüşü (EV, 0 = kapalı): karanlık level'da görüntünün sabit pozlaması; kamera ışığı yanınca kendiliğinden kısılır
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "8")) float NightVisionBoost = 0.f;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") FLinearColor CCTVTint = FLinearColor(0.95f, 1.f, 0.98f);
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVFilmGrain = 0.4f;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVVignette = 0.7f;

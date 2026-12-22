@@ -1,5 +1,6 @@
 #include "NLSaboteur.h"
 #include "NLBodyRigComponent.h"
+#include "NLCreatureLooks.h"
 #include "NLPowerSubsystem.h"
 #include "AIController.h"
 #include "Navigation/PathFollowingComponent.h"
@@ -66,6 +67,7 @@ void ANLSaboteur::BeginPlay()
 	{
 		BodyRig->SetSkinnedAssetAndUpdate(Body);
 	}
+	BodyRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Saboteur);
 	BodyRig->SetDriver(GetMesh());
 	FNLBodyPoseInput& In = BodyRig->GetPoseInput();
 	In.bHoldFlashlight = false;

@@ -87,8 +87,12 @@ protected:
 
 	// --- Etkileşim işaretleri: nesnelerin üstünde yarı saydam yuvarlak; bakılan nesnede içinde E ---
 	// Yuvarlağın görünmeye başladığı mesafe (cm) ve bu mesafeden ne kadar önce tam görünür olduğu
-	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerShowDistance = 700.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerFadeDistance = 150.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerShowDistance = 320.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerFadeDistance = 90.f;
+	// Üstü kapalı yerde (ev, kulübe) her şey yakın olduğu için daha kısa mesafe
+	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerIndoorShowDistance = 210.f;
+	// Aynı anda en fazla bu kadar yuvarlak: bakılan nesne + bakış yönüne en yakın olanlar
+	UPROPERTY(EditAnywhere, Category = "NL|Interact", meta = (ClampMin = "1")) int32 MarkerMaxVisible = 2;
 	// Ekrandaki boyut (piksel): normal / bakılan
 	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerSize = 28.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerFocusedSize = 44.f;
@@ -125,6 +129,10 @@ private:
 		TWeakObjectPtr<UTextBlock> Label;
 		float Alpha = 0.f;
 		float Focus = 0.f;
+		// Bu karedeki hedef: saydamlık, ekrandaki yer, sıralama puanı (küçük olan önce)
+		float WantAlpha = 0.f;
+		FVector2D ScreenPos = FVector2D::ZeroVector;
+		float Score = 0.f;
 	};
 	TArray<FInteractMarker> Markers;
 	UPROPERTY(Transient) TObjectPtr<UCanvasPanel> MarkerCanvas;

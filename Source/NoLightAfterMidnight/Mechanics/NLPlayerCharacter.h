@@ -125,6 +125,26 @@ public:
 	UFUNCTION(Exec) void NLDebugFuseUI();
 	// Test: gerçek fare girişiyle (imleç + sol tuş) sigorta sürükleme ve şalter kolu
 	UFUNCTION(Exec) void NLDebugFuseMouse();
+	// Kamera ekranı: haritadan kamera seç (tıklama), sağ/sol oka fareyle gelip kamerayı döndür
+	UFUNCTION(Exec) void NLDebugCamUI();
+	// Lurker: belirir, kamera gözüne çevrilip 3 kez yakılır; sonra tekrar belirir ve süre dolunca saldırır
+	UFUNCTION(Exec) void NLDebugLurker();
+	// Anne: 0 olayı başlat, 1 süre dolar (kararma, nefes, anne), 2 eli boş çocuğun dibine gir (çocuk jumpscare), 3 üç ayıcığı bul ve ver, 4 elde ayıcıkla çocuğun dibinde bekle (NLMotherHouse.cpp)
+	UFUNCTION(Exec) void NLDebugMother(int32 TestMode);
+	// Ev: her çekmece, dolap ve kapının önüne geçip artı + E ile açar / kapatır, masaya oturup kalkar, iki kapıdan yürüyerek geçer (NLDrawer.cpp)
+	UFUNCTION(Exec) void NLDebugHouse();
+	// Masa odağı: masanın çevresindeki gerçek duruşlardan her çekmece, sandalye ve monitör
+	UFUNCTION(Exec) void NLDebugDesk();
+	// Jeneratör panelindeki SPACE barı
+	UFUNCTION(Exec) void NLDebugRepairPanel();
+	// Test: masaya oturup bütün kameraları sırayla gösterir (normal + kamera ışığı)
+	UFUNCTION(Exec) void NLDebugCamFeeds();
+	// Jumpscare görüntüsü: 0 Runner, 1 Boğulmuş, 2 Anne, 3 çocuk, 4 Lurker
+	UFUNCTION(Exec) void NLDebugScare(int32 Which);
+	// Feneri şarj istasyonuna bırakır, geri alır
+	UFUNCTION(Exec) void NLDebugCharger();
+	// Duvar anahtarı: önüne gelip E ile basar; tuşun basılı hali, dışarıdaki lambanın yanışı ve tuşun geri dönüşü
+	UFUNCTION(Exec) void NLDebugWallSwitch();
 	// Test: artı ve odak (dibinde, yanında, boşlukta) arayüzlü ekran görüntüleri
 	UFUNCTION(Exec) void NLDebugFocusShots();
 	// Test: oyuncuyu bir yere koy ve bir yöne baktır (X Y Pitch Yaw), ardından ekran görüntüsü
@@ -165,6 +185,20 @@ public:
 	UFUNCTION(Exec) void NLDebugDropCan();
 	// Test: duraklatma menüsünü aç, görüntü al, kapat
 	UFUNCTION(Exec) void NLDebugPauseMenu();
+	// Fener elde yürürken bilek ve fener modeli: yakın 3. şahıs + 1. şahıs kareleri
+	UFUNCTION(Exec) void NLDebugHandShots();
+	// Yol fenerleri: her fenere bir öncekinin yanından göz hizasından bakan kareler + üstten görünüm
+	UFUNCTION(Exec) void NLDebugGuideShots();
+	// Fener ve deniz feneri teklemesi: kısa aralıkla tekletip ışık şiddetini loglar
+	UFUNCTION(Exec) void NLDebugStutter();
+	// Performans: tipik oyun noktalarında kare/oyun/çizim/GPU süresi + ProfileGPU dökümü
+	UFUNCTION(Exec) void NLDebugPerf();
+	// Jeneratör modeli: dışarıdan görünüm, benzin ağzı yakın plan, arıza (kırmızı lamba)
+	UFUNCTION(Exec) void NLDebugGenShots();
+	// Deniz feneri: oyuncuyu döner merdivenden gerçekten yürüterek tepeye çıkarır, fener odası ve balkondan kareler
+	UFUNCTION(Exec) void NLDebugClimb();
+	// Deniz feneri ve evin çevresinden (8 yön) ve içinden kareler, zemin oturumu kontrolü
+	UFUNCTION(Exec) void NLDebugLHViews();
 
 	// Sinematik (açılış): arayüz gizli, oyuncu kontrolü kapalı
 	void SetCinematicMode(bool bOn);
@@ -208,6 +242,8 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float InteractDistance = 280.f;
 	// Artı nesnenin dışında kalsa da bu açı (derece) kadar yakınsa nesne seçilir (küçük nesneler kolay hedeflensin)
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float InteractAimTolerance = 7.f;
+	// Masanın tablasına bakarken çekmecenin seçilmesi için bakış çizgisine en fazla uzaklığı (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Player") float DeskDrawerSnap = 60.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float WalkSpeed = 280.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Player") float MouseSensitivity = 0.6f;
 
@@ -356,9 +392,6 @@ private:
 	UPROPERTY(Transient) TObjectPtr<UInputAction> InteractAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> SpaceAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> FlashlightAction;
-	UPROPERTY(Transient) TObjectPtr<UInputAction> CameraNextAction;
-	UPROPERTY(Transient) TObjectPtr<UInputAction> CameraPrevAction;
-	UPROPERTY(Transient) TArray<TObjectPtr<UInputAction>> CameraSelectActions;
 	// Sunum kısayolu (geliştirme sürümü): F9 -> bu gün 5 sn sonra biter
 	UPROPERTY(Transient) TObjectPtr<UInputAction> DebugEndDayAction;
 	UPROPERTY(Transient) TObjectPtr<UInputAction> DropAction;
@@ -380,9 +413,9 @@ protected:
 	void OnInteract();
 	void OnSpace();
 	void OnFlashlight();
-	void OnCameraNext();
-	void OnCameraPrev();
-	void OnCameraSelect(const FInputActionInstance& Instance);
+	// Kamera ekranında fare imleci (NLPlayerCharacter.cpp)
+	void UpdateMonitorCursor();
+	bool bMonitorCursor = false;
 	void OnDebugEndDay();
 
 	void UpdateFocus();

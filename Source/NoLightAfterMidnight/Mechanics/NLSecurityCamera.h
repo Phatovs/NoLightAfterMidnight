@@ -13,6 +13,7 @@ class UArrowComponent;
 class UTextureRenderTarget2D;
 class UNLPowerConsumerComponent;
 class USoundBase;
+class UAudioComponent;
 
 /**
  * Haritadaki 8 kameradan biri.
@@ -36,8 +37,15 @@ public:
 	UFUNCTION(BlueprintPure, Category = "NL|Camera")
 	FText GetLocationLabel() const { return LocationLabel; }
 
+	// Level'a elle konmuş kamera modelinin yerine geçer: model aynı yerde, aynı duruşta kalır (NLSecurityDesk çağırır, BeginPlay'den önce)
+	void SetupFromModel(const UStaticMeshComponent* Model, const FTransform& ModelWorld);
+	void SetNames(const FString& Name, const FString& Label) { CameraName = FText::FromString(Name); LocationLabel = FText::FromString(Label); }
+	// Boğulmuş'un belireceği yeri kameranın önündeki zemine koyar
+	void PlaceDrownedSpawn(const AActor* Ignore);
+
 	// Masa bu kamerayı monitöre bağlar/çözer
-	void SetFeedActive(bool bActive, UTextureRenderTarget2D* Target);
+	void SetNightVisionBoost(float EV);
+	void SetFeedActive(bool bActive, UTextureRenderTarget2D* Target, UPrimitiveComponent* Screen = nullptr);
 
 	// Işığı yakar. Elektrik yoksa veya cooldown sürüyorsa false döner.
 	UFUNCTION(BlueprintCallable, Category = "NL|Camera")
@@ -50,6 +58,36 @@ public:
 	float GetCooldownPercent() const { return FlashCooldown > 0.f ? CooldownRemaining / FlashCooldown : 0.f; }
 
 	FTransform GetDrownedSpawnTransform() const;
+
+	// Kamerayı yatayda döndürür (Direction -1 sola, +1 sağa); ortadan en fazla PanLimit kadar. Kamera ekranındaki oklar çağırır.
+	UFUNCTION(BlueprintCallable, Category = "NL|Camera")
+	void Pan(float Direction, float DeltaSeconds);
+
+	UFUNCTION(BlueprintPure, Category = "NL|Camera")
+	float GetPanYaw() const { return PanYaw; }
+
+	UFUNCTION(BlueprintPure, Category = "NL|Camera")
+	float GetPanLimit() const { return PanLimit; }
+
+	// Masa bu kamerayı kontrol ediyor mu (aktif kamera + oyuncu masada). Kontrol bırakılınca kamera kendiliğinden ortaya döner.
+	void SetControlled(bool bInControlled) { bControlled = bInControlled; }
+
+	// Görüntü parazitinin şiddeti (0-1). Yaratıklar her karede yazar; yazılmazsa hızla söner.
+	void SetInterference(float Amount) { InterferenceTarget = FMath::Max(InterferenceTarget, FMath::Clamp(Amount, 0.f, 1.f)); }
+	UFUNCTION(BlueprintPure, Category = "NL|Camera") float GetInterference() const { return Interference; }
+
+	// Görüntüde anlık "yanma" efekti (nişangahın ortasından). HUD GetBurnAlpha ile çizer.
+	void TriggerBurn() { BurnElapsed = 0.f; }
+	// 0 = yok; 0'dan büyükse efektin ilerlemesi (0..1)
+	UFUNCTION(BlueprintPure, Category = "NL|Camera") float GetBurnProgress() const { return BurnElapsed >= 0.f ? FMath::Clamp(BurnElapsed / FMath::Max(BurnDuration, 0.05f), 0.f, 1.f) : 0.f; }
+	UFUNCTION(BlueprintPure, Category = "NL|Camera") bool IsBurning() const { return BurnElapsed >= 0.f; }
+
+	// Görüntünün çekildiği yer/yön ve yatay görüş açısı (yaratıkların nişan kontrolü için)
+	FTransform GetViewTransform() const;
+	float GetViewFOV() const;
+	// Dönmemiş haldeki bakış yönü (kök + kameranın başlangıç yönü)
+	FRotator GetBaseViewRotation() const;
+	bool IsPowered() const;
 
 	UPROPERTY(BlueprintAssignable, Category = "NL|Camera")
 	FNLOnCameraFlashed OnFlashed;
@@ -73,12 +111,24 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "3")) float CCTVContrast = 1.3f;
 	// Karanlık sahnede görüntüyü aydınlatır (gece görüşü hissi)
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "-5", ClampMax = "8")) float CCTVExposureBias = 1.f;
+	// Gece görüşü (EV, 0 = kapalı): karanlık level'da görüntünün sabit pozlaması; kamera ışığı yanınca kendiliğinden kısılır
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "8")) float NightVisionBoost = 0.f;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") FLinearColor CCTVTint = FLinearColor(0.95f, 1.f, 0.98f);
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVFilmGrain = 0.4f;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVVignette = 0.7f;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "8")) float CCTVBloom = 1.5f;
 	// Kenarlarda renk kayması (lens hatası)
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "5")) float CCTVChromaticAberration = 0.8f;
+
+	// --- Yatay dönme (ekrandaki sağ/sol oklar) ---
+	// Ortadan sağa ve sola en fazla bu kadar döner (derece)
+	UPROPERTY(EditAnywhere, Category = "NL|Pan", meta = (ClampMin = "0", ClampMax = "90")) float PanLimit = 35.f;
+	// Dönme hızı (derece/sn)
+	UPROPERTY(EditAnywhere, Category = "NL|Pan", meta = (ClampMin = "1")) float PanSpeed = 30.f;
+	// Kameradan çıkınca ortaya dönüş hızı (derece/sn)
+	UPROPERTY(EditAnywhere, Category = "NL|Pan", meta = (ClampMin = "1")) float ReturnSpeed = 25.f;
+	// Yanma efektinin süresi (sn)
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0.05")) float BurnDuration = 0.7f;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashPeakIntensity = 80000.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashRiseTime = 0.06f;
@@ -88,6 +138,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> FlashSound;
 	// Elektrik yokken / cooldown'dayken SPACE'e basılırsa
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> FlashFailSound;
+	// Kamera dönerken çalan motor sesi (döngü). Boş bırakılabilir.
+	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> PanMotorLoop;
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UAudioComponent> PanAudio;
 
 	UFUNCTION()
 	void HandlePowerChanged(bool bHasPower);
@@ -98,4 +151,18 @@ private:
 	float FlashElapsed = -1.f;
 	float CooldownRemaining = 0.f;
 	bool bFeedActive = false;
+	// Görüntünün gösterildiği monitör: ekranda değilse kamera çizmez (performans)
+	TWeakObjectPtr<UPrimitiveComponent> FeedScreen;
+	float CaptureCooldown = 0.f;
+	void TickFeed(float DeltaSeconds);
+
+	// Dönme: kameranın parçaları kökün etrafında Z ekseninde döner (başlangıç yerleri BeginPlay'de saklanır)
+	float PanYaw = 0.f;
+	float PanActiveTimer = 0.f;
+	bool bControlled = false;
+	float Interference = 0.f;
+	float InterferenceTarget = 0.f;
+	float BurnElapsed = -1.f;
+	TArray<TPair<TWeakObjectPtr<USceneComponent>, FTransform>> PanBase;
+	void ApplyPan();
 };

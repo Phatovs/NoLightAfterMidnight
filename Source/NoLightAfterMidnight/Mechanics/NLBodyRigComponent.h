@@ -70,6 +70,12 @@ public:
 	virtual void TickComponent(float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
 	void SetDriver(USkeletalMeshComponent* InDriver);
+
+	// Görünen gövdeyi başka bir modelle değiştirir (UE4 / UE5 mankeni kemik adları). Uygun değilse dokunmaz, false döner.
+	bool ApplyCreatureLook(const struct FNLCreatureLook& Look);
+	bool HasCreatureLook() const { return bRetarget; }
+	void SetHoldStandPose(bool bHold) { bHoldStandPose = bHold; }
+	void ClearCreatureLook(USkinnedAsset* Original) { bRetarget = false; SetSkinnedAssetAndUpdate(Original); }
 	FNLBodyPoseInput& GetPoseInput() { return Input; }
 
 	// Ele tutulan nesneler (her karede elin konumuna taşınır)
@@ -114,4 +120,19 @@ private:
 	void SolveLimb(FName Upper, FName Middle, FName End, const FVector& TargetWorld, const FVector& PoleWorld, float Alpha, const FQuat* KeepEndRotationCS = nullptr);
 	void RotateBoneWorldAxis(FName Bone, const FVector& AxisWorld, float Degrees);
 	void PlaceHeldProps();
+	// Bileği animasyondan bağımsız yap: el ön kolun düz devamı olur (yürürken bilekten sallanmasın).
+	// AimWorld verilirse el o yöne (en fazla MaxBendDeg kadar) bükülür, örn. tutulan fenerin yönü.
+	void StraightenWrist(FName Middle, FName End, float Alpha, const FVector* AimWorld = nullptr, float MaxBendDeg = 55.f);
+	FQuat HeldFlashlightRotation() const;
+
+private:
+	// Sürücünün pozunu kemik adlarıyla, oranları bozmadan aktarır (dönüş farkı; uzunluklar modelin kendisinin)
+	void CopyPoseRetargeted();
+	bool bRetarget = false;
+	bool bHoldStandPose = false;
+	float LookScale = 1.f;
+	TArray<int32> DriverBone;          // modelin kemiği -> sürücünün kemiği (yoksa -1)
+	TArray<FTransform> LookRefCS;      // modelin duruş pozu (bileşen uzayı)
+	TArray<FTransform> DriverRefCS;
+	TWeakObjectPtr<class USkinnedAsset> RetargetSource;
 };

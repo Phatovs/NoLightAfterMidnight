@@ -21,10 +21,14 @@ public class NoLightAfterMidnight : ModuleRules
 			"Slate",
 			"SlateCore",
 			"NavigationSystem",
-			"AnimationCore"
+			"AnimationCore",
+			"ImageWrapper",
+			"RenderCore",
+			"RHI",
+			"DeveloperSettings"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "Landscape" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"NoLightAfterMidnight",

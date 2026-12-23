@@ -49,7 +49,8 @@ public:
 	static UNLGameSubsystem* Get(const UObject* WorldContext);
 
 	// --- Levellar ---
-	FString GameLevel = TEXT("/Game/Levels/Lvl_Ada_Art");
+	// Ana menüdeki NEW GAME bu level'i açar (eski ada: /Game/Levels/Lvl_Ada_Art)
+	FString GameLevel = TEXT("/Game/Levels/GameplayTest");
 	FString MenuLevel = TEXT("/Game/Levels/Lvl_MainMenu");
 
 	void StartNewGame(const UObject* WorldContext);

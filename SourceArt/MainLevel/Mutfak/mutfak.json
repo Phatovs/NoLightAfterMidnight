@@ -1,0 +1,170 @@
+{
+ "SM_MLK_AltDolap": {
+  "lo": [
+   -0.4325,
+   -0.8312,
+   -0.0003
+  ],
+  "hi": [
+   0.4325,
+   0.0,
+   1.0497
+  ],
+  "faces": 2227,
+  "mats": [
+   "painted_wooden_cabinet"
+  ]
+ },
+ "SM_MLK_Evye": {
+  "lo": [
+   -0.4325,
+   -0.8312,
+   -0.0003
+  ],
+  "hi": [
+   0.4325,
+   0.0,
+   1.4101
+  ],
+  "faces": 2631,
+  "mats": [
+   "painted_wooden_cabinet",
+   "Celik"
+  ]
+ },
+ "SM_MLK_Firin": {
+  "lo": [
+   -0.3073,
+   -0.7919,
+   0.0
+  ],
+  "hi": [
+   0.3073,
+   0.0,
+   1.05
+  ],
+  "faces": 13914,
+  "mats": [
+   "electric_stove",
+   "electric_stove_glass"
+  ]
+ },
+ "SM_MLK_Tencere": {
+  "lo": [
+   -0.1512,
+   -0.1038,
+   0.0
+  ],
+  "hi": [
+   0.1512,
+   0.1038,
+   0.205
+  ],
+  "faces": 11416,
+  "mats": [
+   "pot_enamel_01"
+  ]
+ },
+ "SM_MLK_Caydanlik": {
+  "lo": [
+   -0.1604,
+   -0.1243,
+   0.0
+  ],
+  "hi": [
+   0.1604,
+   0.1243,
+   0.3047
+  ],
+  "faces": 14838,
+  "mats": [
+   "vintage_electric_kettle",
+   "vintage_electric_kettle_glass"
+  ]
+ },
+ "SM_MLK_KesmeTahtasi": {
+  "lo": [
+   -0.2474,
+   -0.1357,
+   0.0
+  ],
+  "hi": [
+   0.2474,
+   0.1357,
+   0.0454
+  ],
+  "faces": 3520,
+  "mats": [
+   "wooden_cutting_board"
+  ]
+ },
+ "SM_MLK_Tava": {
+  "lo": [
+   -0.1148,
+   -0.2698,
+   0.0
+  ],
+  "hi": [
+   0.1148,
+   0.2698,
+   0.063
+  ],
+  "faces": 4340,
+  "mats": [
+   "brass_pan_01"
+  ]
+ },
+ "SM_MLK_Soba": {
+  "lo": [
+   -0.3911,
+   -0.6869,
+   -0.0003
+  ],
+  "hi": [
+   0.364,
+   0.3813,
+   3.173
+  ],
+  "faces": 9108,
+  "mats": [
+   "scandinavian_masonry_heater"
+  ],
+  "boru": [
+   -0.0207,
+   0.2325,
+   0.0855
+  ]
+ },
+ "SM_ML_duvar2_Dolu": {
+  "lo": [
+   -0.1606,
+   -2.75,
+   0.0
+  ],
+  "hi": [
+   0.161,
+   2.75,
+   2.8
+  ],
+  "faces": 27,
+  "mats": [
+   "Material.001"
+  ]
+ },
+ "SM_ML_KapiUstu": {
+  "lo": [
+   -0.115,
+   -1.262,
+   -0.01
+  ],
+  "hi": [
+   0.161,
+   1.262,
+   0.504
+  ],
+  "faces": 2,
+  "mats": [
+   "duvar2"
+  ]
+ }
+}

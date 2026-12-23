@@ -80,11 +80,19 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float SwitchStaticDuration = 0.35f;
 	// Ekrandan aşağı kayan parlak bandın tur süresi (sn)
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float RollBarPeriod = 7.f;
+	// Kamera haritası: ekranın sağ alt köşesinden uzaklık; dönme oklarının boyu ve kenardan uzaklığı
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV") FVector2D CameraMapOffset = FVector2D(-200.f, -80.f);   // sağ ortadaki okla çakışmasın
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float PanArrowSize = 240.f;   // okun boyu (eni boyunun 1/4ü)
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float PanArrowMargin = 30.f;
 
 	// --- Etkileşim işaretleri: nesnelerin üstünde yarı saydam yuvarlak; bakılan nesnede içinde E ---
 	// Yuvarlağın görünmeye başladığı mesafe (cm) ve bu mesafeden ne kadar önce tam görünür olduğu
-	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerShowDistance = 700.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerFadeDistance = 150.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerShowDistance = 320.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerFadeDistance = 90.f;
+	// Üstü kapalı yerde (ev, kulübe) her şey yakın olduğu için daha kısa mesafe
+	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerIndoorShowDistance = 210.f;
+	// Aynı anda en fazla bu kadar yuvarlak: bakılan nesne + bakış yönüne en yakın olanlar
+	UPROPERTY(EditAnywhere, Category = "NL|Interact", meta = (ClampMin = "1")) int32 MarkerMaxVisible = 2;
 	// Ekrandaki boyut (piksel): normal / bakılan
 	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerSize = 28.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Interact") float MarkerFocusedSize = 44.f;
@@ -121,6 +129,10 @@ private:
 		TWeakObjectPtr<UTextBlock> Label;
 		float Alpha = 0.f;
 		float Focus = 0.f;
+		// Bu karedeki hedef: saydamlık, ekrandaki yer, sıralama puanı (küçük olan önce)
+		float WantAlpha = 0.f;
+		FVector2D ScreenPos = FVector2D::ZeroVector;
+		float Score = 0.f;
 	};
 	TArray<FInteractMarker> Markers;
 	UPROPERTY(Transient) TObjectPtr<UCanvasPanel> MarkerCanvas;
@@ -170,6 +182,30 @@ private:
 	void TickDiagPanel(float InDeltaTime, bool bAtMonitor, const class UNLPowerSubsystem* Power);
 
 	void BuildDefaultLayout();
+	// Kamera haritası ve dönme okları (NLHUDCameraMap.cpp)
+	struct FMapButton
+	{
+		UImage* Outline = nullptr;
+		UImage* Fill = nullptr;
+		UTextBlock* Label = nullptr;
+	};
+	TArray<FMapButton> MapButtons;
+	UPROPERTY(Transient) TObjectPtr<UCanvasPanel> CameraMap;
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> CameraMapTitle;
+	UPROPERTY(Transient) TObjectPtr<UImage> PanArrowLeft;
+	UPROPERTY(Transient) TObjectPtr<UImage> PanArrowRight;
+	UPROPERTY(Transient) TObjectPtr<UTexture2D> PanArrowTexture;
+	// Lurker: görüntüde yanma efekti (nişangahın ortasından yayılan ateş + parlama)
+	UPROPERTY(Transient) TObjectPtr<UImage> BurnFlash;
+	UPROPERTY(Transient) TObjectPtr<UImage> BurnBlob;
+	void BuildBurnOverlay(UCanvasPanel* Cam);
+	void TickBurnOverlay(const class ANLSecurityCamera* Cam);
+	float PanHoverLeft = 0.f;
+	float PanHoverRight = 0.f;
+	void BuildCameraMap(UCanvasPanel* Cam);
+	UImage* MakePanArrow(UCanvasPanel* Cam, FName Name, bool bRight);
+	void TickCameraControls(float InDeltaTime, class ANLSecurityDesk* Desk);
+
 	void BuildCameraLayout(UCanvasPanel* Root);
 	void TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaTime, const class ANLSecurityDesk* Desk, const class ANLGenerator* Generator);
 	UTexture2D* MakeProceduralTexture(int32 W, int32 H, TFunctionRef<FColor(int32, int32)> Pixel, bool bNearest);

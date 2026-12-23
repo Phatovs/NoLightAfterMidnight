@@ -20,6 +20,7 @@ struct NOLIGHTAFTERMIDNIGHT_API FNLJumpscareGrab
 	float FaceCenterOffset = 10.f;   // kafa kemiği kafatasının dibinde; yüz ortası bu kadar yukarıda
 	float FallbackHeadHeight = 75.f;
 	float Lunge = 16.f;              // yakalayınca yüzün ne kadar daha yaklaştığı
+	float FovPunch = 8.f;            // yakalarken görüş bu kadar derece daralır (yüz ekranı daha çok doldurur)
 	float CameraShake = 1.6f;        // bakış sarsıntısı (derece)
 
 	// Yaratığı kameranın önüne koyar. Oyuncunun bakışını yataya yakın düzeltir ki yüz tam karşıda olsun.
@@ -29,12 +30,14 @@ struct NOLIGHTAFTERMIDNIGHT_API FNLJumpscareGrab
 	void Update(AActor* Creature, float Time, float T, FNLBodyPoseInput& In);
 
 	bool IsActive() const { return bActive; }
-	void Stop() { bActive = false; }
+	void Stop();
 
 private:
 	bool bActive = false;
 	TWeakObjectPtr<APlayerController> Victim;
+	float BaseFov = 90.f;
 	FVector CamLoc = FVector::ZeroVector;
 	FVector StartLoc = FVector::ZeroVector;
+	TWeakObjectPtr<class UNLBodyRigComponent> HeldRig;
 	FRotator BaseRot = FRotator::ZeroRotator;
 };

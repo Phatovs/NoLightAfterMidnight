@@ -26,25 +26,47 @@ void FNLJumpscareGrab::Begin(AActor* Creature, const USkeletalMeshComponent* Ref
 		if (const UCameraComponent* Cam = VictimPawn->FindComponentByClass<UCameraComponent>()) CamLoc = Cam->GetComponentLocation();
 	}
 	BaseRot = View;
+	BaseFov = InVictim->PlayerCameraManager->GetFOVAngle();
 	const FRotator FaceRot(0.f, View.Yaw + 180.f, 0.f);
 
 	// Kafanın aktöre göre konumu (referans pozdan; animasyondan bağımsız)
 	FVector HeadOffset(0.f, 0.f, FallbackHeadHeight);
-	if (RefMesh && RefMesh->GetSkinnedAsset())
+	float FaceUp = FaceCenterOffset;
+	const USkinnedMeshComponent* HeadMesh = RefMesh;
+	FTransform MeshToActor = RefMesh ? RefMesh->GetRelativeTransform() : FTransform::Identity;
+	// Takılan canavar modeli mankenden uzun ya da kısa olabilir: kafa yüksekliği o modelden alınır
+	if (UNLBodyRigComponent* Rig = Creature->FindComponentByClass<UNLBodyRigComponent>(); Rig && Rig->HasCreatureLook())
 	{
-		const FReferenceSkeleton& RefSkel = RefMesh->GetSkinnedAsset()->GetRefSkeleton();
+		HeadMesh = Rig;
+		// Boyu farklı modelin ayağı yerden kesilir, animasyonu düşme pozuna geçerdi: yakalarken kendi duruş pozunda kalır
+		Rig->SetHoldStandPose(true);
+		HeldRig = Rig;
+		MeshToActor = Rig->GetComponentTransform().GetRelativeTransform(Creature->GetActorTransform());
+		FaceUp *= MeshToActor.GetScale3D().Z;
+	}
+	if (HeadMesh && HeadMesh->GetSkinnedAsset())
+	{
+		const FReferenceSkeleton& RefSkel = HeadMesh->GetSkinnedAsset()->GetRefSkeleton();
 		const int32 HeadIndex = RefSkel.FindBoneIndex(HeadBone);
 		if (HeadIndex != INDEX_NONE)
 		{
 			const FTransform HeadCS = FAnimationRuntime::GetComponentSpaceTransformRefPose(RefSkel, HeadIndex);
-			HeadOffset = RefMesh->GetRelativeTransform().TransformPosition(HeadCS.GetLocation());
+			HeadOffset = MeshToActor.TransformPosition(HeadCS.GetLocation());
 		}
 	}
 
 	// Yüz bakış yönünde tam ekranın ortasında
-	const FVector FaceTarget = CamLoc + View.Vector() * Distance - FVector(0.f, 0.f, FaceCenterOffset);
+	const FVector FaceTarget = CamLoc + View.Vector() * Distance - FVector(0.f, 0.f, FaceUp);
 	StartLoc = FaceTarget - FaceRot.RotateVector(HeadOffset);
 	Creature->SetActorLocationAndRotation(StartLoc, FaceRot, false, nullptr, ETeleportType::TeleportPhysics);
+}
+
+void FNLJumpscareGrab::Stop()
+{
+	bActive = false;
+	if (APlayerController* PC = Victim.Get(); PC && PC->PlayerCameraManager) PC->PlayerCameraManager->UnlockFOV();
+	if (UNLBodyRigComponent* Rig = HeldRig.Get()) Rig->SetHoldStandPose(false);
+	HeldRig.Reset();
 }
 
 void FNLJumpscareGrab::Update(AActor* Creature, float Time, float T, FNLBodyPoseInput& In)
@@ -77,6 +99,7 @@ void FNLJumpscareGrab::Update(AActor* Creature, float Time, float T, FNLBodyPose
 	// Yakalanmış gibi bakış sarsılır
 	if (APlayerController* PC = Victim.Get())
 	{
+		if (PC->PlayerCameraManager) PC->PlayerCameraManager->SetFOV(BaseFov - FovPunch * Grab);
 		const float S = CameraShake * Grab;
 		PC->SetControlRotation(BaseRot + FRotator(FMath::Sin(Time * 47.f) * S, FMath::Cos(Time * 41.f) * S, FMath::Sin(Time * 29.f) * S * 0.6f));
 	}

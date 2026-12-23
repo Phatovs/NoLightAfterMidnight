@@ -2,6 +2,8 @@
 #include "TwoBoneIK.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
+#include "Engine/SkeletalMesh.h"
+#include "NLCreatureLooks.h"
 
 namespace NLBones
 {
@@ -35,6 +37,83 @@ void UNLBodyRigComponent::SetDriver(USkeletalMeshComponent* InDriver)
 {
 	Driver = InDriver;
 	if (Driver && HasBegunPlay()) AddTickPrerequisiteComponent(Driver);
+}
+
+static void NLRefPoseCS(const FReferenceSkeleton& Skel, TArray<FTransform>& Out)
+{
+	const TArray<FTransform>& Local = Skel.GetRefBonePose();
+	Out.SetNum(Local.Num());
+	for (int32 i = 0; i < Local.Num(); ++i)
+	{
+		const int32 Parent = Skel.GetParentIndex(i);
+		Out[i] = Parent == INDEX_NONE ? Local[i] : Local[i] * Out[Parent];
+	}
+}
+
+bool UNLBodyRigComponent::ApplyCreatureLook(const FNLCreatureLook& Look)
+{
+	if (Look.Mesh.IsNull()) return false;
+	USkeletalMesh* M = Look.Mesh.LoadSynchronous();
+	if (!M)
+	{
+		UE_LOG(LogTemp, Warning, TEXT("NLCreatureLook: %s could not be loaded, keeping the mannequin"), *Look.Mesh.ToString());
+		return false;
+	}
+	const FReferenceSkeleton& Skel = M->GetRefSkeleton();
+	for (const FName Bone : { NLBones::Pelvis, NLBones::Spine1, NLBones::Head, NLBones::ThighL, NLBones::CalfL, NLBones::FootL, NLBones::ThighR, NLBones::CalfR, NLBones::FootR,
+		NLBones::UpperArmL, NLBones::LowerArmL, NLBones::HandL, NLBones::UpperArmR, NLBones::LowerArmR, NLBones::HandR })
+	{
+		if (Skel.FindBoneIndex(Bone) != INDEX_NONE) continue;
+		UE_LOG(LogTemp, Warning, TEXT("NLCreatureLook: %s has no bone '%s' (needs the Epic mannequin skeleton), keeping the mannequin"), *M->GetName(), *Bone.ToString());
+		return false;
+	}
+	SetSkinnedAssetAndUpdate(M);
+	EmptyOverrideMaterials();
+	bRetarget = true;
+	RetargetSource.Reset();
+	LookScale = Look.Height / FMath::Max(float(M->GetImportedBounds().BoxExtent.Z) * 2.f, 1.f);
+	SetRelativeScale3D(FVector(LookScale));
+	UE_LOG(LogTemp, Log, TEXT("NLCreatureLook: %s uses %s, scale %.2f"), *GetNameSafe(GetOwner()), *M->GetName(), LookScale);
+	return true;
+}
+
+void UNLBodyRigComponent::CopyPoseRetargeted()
+{
+	USkinnedAsset* Src = Driver->GetSkinnedAsset();
+	if (!Src || !GetSkinnedAsset()) return;
+	const FReferenceSkeleton& Skel = GetSkinnedAsset()->GetRefSkeleton();
+	if (RetargetSource.Get() != Src)
+	{
+		RetargetSource = Src;
+		NLRefPoseCS(Skel, LookRefCS);
+		NLRefPoseCS(Src->GetRefSkeleton(), DriverRefCS);
+		DriverBone.SetNum(Skel.GetNum());
+		for (int32 i = 0; i < Skel.GetNum(); ++i) DriverBone[i] = Src->GetRefSkeleton().FindBoneIndex(Skel.GetBoneName(i));
+	}
+	const TArray<FTransform>& Pose = Driver->GetComponentSpaceTransforms();
+	const TArray<FTransform>& Local = Skel.GetRefBonePose();
+	if (BoneSpaceTransforms.Num() != Skel.GetNum()) return;
+	const int32 PelvisIndex = Skel.FindBoneIndex(NLBones::Pelvis);
+	TArray<FTransform> CS;
+	CS.SetNum(Skel.GetNum());
+	for (int32 i = 0; i < Skel.GetNum(); ++i)
+	{
+		const int32 Parent = Skel.GetParentIndex(i);
+		CS[i] = Parent == INDEX_NONE ? Local[i] : Local[i] * CS[Parent];
+		const int32 D = DriverBone[i];
+		if (!bHoldStandPose && Pose.IsValidIndex(D) && DriverRefCS.IsValidIndex(D))
+		{
+			// Sürücü kemiği duruş pozundan ne kadar döndüyse model de o kadar döner
+			CS[i].SetRotation((Pose[D].GetRotation() * DriverRefCS[D].GetRotation().Inverse() * LookRefCS[i].GetRotation()).GetNormalized());
+			if (i == PelvisIndex)
+			{
+				const float Ratio = LookRefCS[i].GetLocation().Z / FMath::Max(DriverRefCS[D].GetLocation().Z, 1.f);
+				CS[i].SetLocation(LookRefCS[i].GetLocation() + (Pose[D].GetLocation() - DriverRefCS[D].GetLocation()) * Ratio);
+			}
+		}
+		BoneSpaceTransforms[i] = Parent == INDEX_NONE ? CS[i] : CS[i].GetRelativeTransform(CS[Parent]);
+	}
+	MarkRefreshTransformDirty();
 }
 
 void UNLBodyRigComponent::SetCanState(bool bShow, float GrabAlpha, const FVector& InCanWorldLocation)
@@ -94,7 +173,8 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	using namespace NLBones;
 
 	// 1) Yürüme/durma animasyonunu kopyala
-	CopyPoseFromSkeletalComponent(Driver);
+	if (bRetarget) CopyPoseRetargeted();
+	else CopyPoseFromSkeletalComponent(Driver);
 
 	const FVector Up = FVector::UpVector;
 	const FRotator YawRot(0.f, GetOwner()->GetActorRotation().Yaw, 0.f);
@@ -181,6 +261,15 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 			const FVector Shoulder = BoneWorld(UpperArmR);
 			const FVector PoleR = FMath::Lerp(Shoulder - Up * 60.f + Right * 40.f - Fwd * 25.f, Shoulder + Right * 80.f + Up * 10.f, FMath::Clamp(Input.ElbowsOut, 0.f, 1.f));
 			SolveLimb(UpperArmR, LowerArmR, HandR, T, PoleR, A);
+			if (Input.bHoldFlashlight)
+			{
+				const FVector AimDir = HeldFlashlightRotation().GetForwardVector();
+				StraightenWrist(LowerArmR, HandR, A, &AimDir);
+			}
+			else
+			{
+				StraightenWrist(LowerArmR, HandR, A);
+			}
 		}
 	}
 
@@ -198,6 +287,7 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 			const FVector Shoulder = BoneWorld(UpperArmL);
 			const FVector PoleL = FMath::Lerp(Shoulder - Up * 60.f - Right * 40.f - Fwd * 25.f, Shoulder - Right * 80.f + Up * 10.f, FMath::Clamp(Input.ElbowsOut, 0.f, 1.f));
 			SolveLimb(UpperArmL, LowerArmL, HandL, T, PoleL, 1.f);
+			StraightenWrist(LowerArmL, HandL, FMath::Max(FMath::Max(IdleHold, Desk), FMath::Max3(Work, ReachL, Pour)));
 		}
 	}
 
@@ -225,9 +315,6 @@ void UNLBodyRigComponent::PlaceHeldProps()
 {
 	using namespace NLBones;
 	const FRotator YawRot(0.f, GetOwner()->GetActorRotation().Yaw, 0.f);
-	const float Aim = FMath::Clamp(Input.FlashlightAim, 0.f, 1.f);
-	const float Sit = FMath::Clamp(Input.SitAlpha, 0.f, 1.f);
-
 	if (FlashlightPivot)
 	{
 		FlashlightPivot->SetVisibility(Input.bHoldFlashlight || Input.bFlashlightRest, true);
@@ -238,11 +325,7 @@ void UNLBodyRigComponent::PlaceHeldProps()
 		}
 		else if (Input.bHoldFlashlight)
 		{
-			const FQuat Lowered = FRotator(-35.f, YawRot.Yaw, 0.f).Quaternion();
-			const FQuat Aimed = Input.View.GetRotation();
-			const FQuat OnDesk = FRotator(-6.f, YawRot.Yaw, 0.f).Quaternion();
-			FQuat R = FQuat::Slerp(Lowered, Aimed, Aim);
-			R = FQuat::Slerp(R, OnDesk, Sit * (1.f - Aim));
+			const FQuat R = HeldFlashlightRotation();
 			const FVector Hand = GetSocketLocation(HandR);
 			FlashlightPivot->SetWorldLocationAndRotation(Hand + R.RotateVector(FVector(2.f, 0.f, -2.f)), R);
 		}
@@ -263,4 +346,51 @@ void UNLBodyRigComponent::PlaceHeldProps()
 			CanPivot->SetWorldLocationAndRotation(FMath::Lerp(Carried, Input.CanOverride.GetLocation(), Pour), Rot);
 		}
 	}
+}
+
+FQuat UNLBodyRigComponent::HeldFlashlightRotation() const
+{
+	const float Yaw = GetOwner() ? GetOwner()->GetActorRotation().Yaw : 0.f;
+	const float Aim = FMath::Clamp(Input.FlashlightAim, 0.f, 1.f);
+	const float Sit = FMath::Clamp(Input.SitAlpha, 0.f, 1.f);
+	const FQuat Lowered = FRotator(-35.f, Yaw, 0.f).Quaternion();
+	const FQuat Aimed = Input.View.GetRotation();
+	const FQuat OnDesk = FRotator(-6.f, Yaw, 0.f).Quaternion();
+	FQuat R = FQuat::Slerp(Lowered, Aimed, Aim);
+	return FQuat::Slerp(R, OnDesk, Sit * (1.f - Aim));
+}
+
+void UNLBodyRigComponent::StraightenWrist(FName Middle, FName End, float Alpha, const FVector* AimWorld, float MaxBendDeg)
+{
+	Alpha = FMath::Clamp(Alpha, 0.f, 1.f);
+	if (Alpha <= KINDA_SMALL_NUMBER || !GetSkinnedAsset()) return;
+	const int32 MidIdx = GetBoneIndex(Middle);
+	const int32 EndIdx = GetBoneIndex(End);
+	if (MidIdx == INDEX_NONE || EndIdx == INDEX_NONE) return;
+	const FReferenceSkeleton& Ref = GetSkinnedAsset()->GetRefSkeleton();
+	if (Ref.GetParentIndex(EndIdx) != MidIdx) return;
+
+	const FTransform B = GetBoneTransformByName(Middle, EBoneSpaces::ComponentSpace);
+	FTransform C = GetBoneTransformByName(End, EBoneSpaces::ComponentSpace);
+
+	// Referans pozdaki (düz) bilek açısı, IK sonrası ön kolun üstüne
+	FQuat Straight = B.GetRotation() * Ref.GetRefBonePose()[EndIdx].GetRotation();
+	Straight.Normalize();
+
+	if (AimWorld)
+	{
+		const FVector Forearm = (C.GetLocation() - B.GetLocation()).GetSafeNormal();
+		const FVector AimCS = GetComponentTransform().InverseTransformVectorNoScale(*AimWorld).GetSafeNormal();
+		if (!Forearm.IsNearlyZero() && !AimCS.IsNearlyZero())
+		{
+			FQuat Bend = FQuat::FindBetweenNormals(Forearm, AimCS);
+			FVector Axis; float Angle;
+			Bend.ToAxisAndAngle(Axis, Angle);
+			Angle = FMath::Min(Angle, FMath::DegreesToRadians(MaxBendDeg));
+			Straight = FQuat(Axis, Angle) * Straight;
+		}
+	}
+
+	C.SetRotation(FQuat::Slerp(C.GetRotation(), Straight, Alpha).GetNormalized());
+	SetBoneTransformByName(End, C, EBoneSpaces::ComponentSpace);
 }

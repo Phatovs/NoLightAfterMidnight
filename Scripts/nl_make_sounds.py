@@ -729,6 +729,78 @@ def boat_step_off():
     return fade(y, 0.002, 0.2)
 
 
+def _switch_click(f_main, f_body, gain_tail):
+    # Duvar anahtarı: plastik tuşun sert "tık"ı + yay mekanizmasının kısa metalik çınlaması + kutunun boğuk gövdesi
+    sec = 0.22
+    n = int(SR * sec)
+    y = [0.0] * n
+    mix(y, click(f_main, 0.06, 0.004, 0.9), 0.0, 1.0)
+    mix(y, apply_env(bandpass(noise(0.03), 2500, 9000), env_exp(int(SR * 0.03), 0.0015)), 0.0, 0.9)
+    mix(y, apply_env(tone(0.08, f_body), env_exp(int(SR * 0.08), 0.012)), 0.002, 0.5)
+    mix(y, apply_env(tone(0.15, 5200), env_exp(int(SR * 0.15), 0.03)), 0.004, 0.06 * gain_tail)
+    return fade(y, 0.0005, 0.05)
+
+
+def wall_switch_on():
+    return _switch_click(3200, 180, 1.0)
+
+
+def wall_switch_off():
+    # Tuş yayla geri dönerken: biraz daha yüksek ve hafif tık
+    return _switch_click(3900, 230, 0.6)
+
+
+def lamp_buzz_loop():
+    # Güçlü projektör lambası yanarken: 100 Hz şebeke vızıltısı + harmonikler + hafif cızırtı
+    sec = 2.0
+    n = int(SR * (sec + 0.5))
+    y = [0.0] * n
+    for h, g in ((100, 0.5), (200, 0.3), (300, 0.18), (500, 0.08), (700, 0.05)):
+        mix(y, tone(sec + 0.5, h), 0.0, g)
+    hiss = bandpass(noise(sec + 0.5), 3000, 8000)
+    am = _slow_curve(len(hiss), 3.0, 0.3, 1.0, 7)
+    y = [v + 0.12 * s * a for v, s, a in zip(y, hiss, am)]
+    return _loopable(y, 0.5)
+
+
+def lurker_static_loop():
+    # Lurker kamerada: elektrik cızırtısı (bozuk sinyal) - hışırtı + düzensiz çıtırtılar + 100 Hz vızıltı
+    sec = 4.0
+    n = int(SR * sec)
+    hiss = bandpass(noise(sec + 1.0), 900, 7000)
+    am = _slow_curve(len(hiss), 6.0, 0.25, 1.0, 41)
+    y = [h * a * 0.5 for h, a in zip(hiss, am)]
+    hum = tone(sec + 1.0, 100, shape="square")
+    hum = lowpass(hum, 900)
+    y = [v + 0.12 * h for v, h in zip(y, hum)]
+    r = random.Random(42)
+    t = 0.0
+    while t < sec + 0.8:
+        burst = int(SR * r.uniform(0.004, 0.03))
+        g = r.uniform(0.5, 1.4)
+        mix(y, apply_env(highpass(noise(burst / SR), 1200), env_exp(burst, burst / SR * 0.35)), t, g)
+        t += r.uniform(0.01, 0.09) if r.random() < 0.7 else r.uniform(0.15, 0.4)
+    return _loopable(y[: int(SR * (sec + 1.0))], 1.0)
+
+
+def lurker_burn():
+    # Göz yanması: anlık patlama + yükselen tıslama (ateş)
+    sec = 1.1
+    n = int(SR * sec)
+    pop = apply_env(lowpass(noise(sec), 1800), env_exp(n, 0.03))
+    sizzle = apply_env(bandpass(noise(sec), 2500, 9000), [min(1.0, i / (SR * 0.05)) * math.exp(-i / (SR * 0.45)) for i in range(n)])
+    crack = [0.0] * n
+    r = random.Random(77)
+    for _ in range(40):
+        at = r.uniform(0.0, 0.8)
+        b = int(SR * 0.006)
+        mix(crack, apply_env(highpass(noise(b / SR), 2000), env_exp(b, 0.002)), at, r.uniform(0.3, 1.0) * (1 - at))
+    scream = apply_env(tone(sec, 1400, 600, shape="saw", vib=0.04, vib_rate=31), [math.exp(-i / (SR * 0.25)) for i in range(n)])
+    scream = bandpass(scream, 400, 4000)
+    y = [1.2 * p + 0.7 * s + 0.6 * c[0] + 0.25 * c[1] for p, s, c in zip(pop, sizzle, zip(crack, scream))]
+    return fade(y, 0.002, 0.2)
+
+
 SOUNDS = {
     "boat_engine_loop": boat_engine_loop,
     "boat_engine_stop": boat_engine_stop,
@@ -773,12 +845,23 @@ SOUNDS = {
     "dist_knock": dist_knock,
     "amb_glass_wind_loop": amb_glass_wind_loop,
     "glass_gust_hit": glass_gust_hit,
+    "lurker_static_loop": lurker_static_loop,
+    "lurker_burn": lurker_burn,
+    "wall_switch_on": wall_switch_on,
+    "wall_switch_off": wall_switch_off,
+    "lamp_buzz_loop": lamp_buzz_loop,
 }
 
 # Sadece bazı sesleri üretmek için: NL_SOUNDS=ad1,ad2 (boşsa hepsi). Diğer assetler yeniden içe aktarılmaz.
 _only = [s.strip() for s in os.environ.get("NL_SOUNDS", "").split(",") if s.strip()]
 if _only:
     SOUNDS = {k: v for k, v in SOUNDS.items() if k in _only}
+
+# Gerçek kayıtların üzerine yazmamak için: Content/Audio/NL içinde aynı adlı .wav varsa
+# o ses atlanır. Yer tutucuyu yine de üretmek için NL_FORCE=1 ver.
+_force = os.environ.get("NL_FORCE", "") == "1"
+if not _force:
+    SOUNDS = {k: v for k, v in SOUNDS.items() if not os.path.exists(os.path.join(OUT_DIR, k + ".wav"))}
 
 tasks = []
 for name, fn in SOUNDS.items():

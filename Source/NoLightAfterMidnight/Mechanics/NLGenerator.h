@@ -11,6 +11,7 @@ class UStaticMeshComponent;
 class UAudioComponent;
 class USoundBase;
 class UAnimMontage;
+class UMaterialInstanceDynamic;
 class ANLPlayerCharacter;
 
 UCLASS()
@@ -60,6 +61,11 @@ public:
 	float GetZoneStart() const { return ZoneStart; }
 	float GetZoneWidth() const { return ZoneWidth; }
 
+	// Tamir barı jeneratörün üstündeki panelde mi gösteriliyor (değilse HUD çizer)
+	bool IsRepairPanelInUse() const { return bPanelInUse; }
+	// Tamir ederken bakılacak nokta: panel kullanılıyorsa panel, yoksa jeneratör
+	FVector GetRepairLookPoint() const;
+
 	UPROPERTY(BlueprintAssignable, Category = "NL|Generator")
 	FNLOnSimpleEvent OnBrokeDown;
 
@@ -80,6 +86,12 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category = "NL|Components")
 	TObjectPtr<UAudioComponent> HumAudio;
+
+	// Kontrol kutusundaki durum lambası (SM_NL_OldGenerator kontrol kutusu, yuva "MI_NL_GenLamp"): çalışırken yeşil, arızada kırmızı yanıp söner, yakıt yokken turuncu
+	UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> LampMID;
+	// Lambanın etrafa vurduğu küçük renkli ışık (uzaktan da jeneratörün durumu anlaşılsın)
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<class UPointLightComponent> LampLight;
+	void UpdateLamp();
 
 	// ---- Yakıt ----
 	UPROPERTY(EditAnywhere, Category = "NL|Fuel", meta = (ClampMin = "1"))
@@ -136,7 +148,31 @@ protected:
 	// Benzin ağzı (jeneratörün yerel koordinatı, cm). Sıfırsa kutunun üstü kullanılır; büyük bina gibi meshlerde elle ayarlayın.
 	UPROPERTY(EditAnywhere, Category = "NL|Fuel") FVector FuelInletOffset = FVector::ZeroVector;
 
+	// ---- Tamir paneli (SPACE barı jeneratörün üstündeki düz yüzeyde) ----
+	// Kapalıysa ya da oyuncu paneli göremeyecek yerdeyse bar eskisi gibi ekranda çıkar
+	UPROPERTY(EditAnywhere, Category = "NL|Repair Panel") bool bUseRepairPanel = false;
+	// Panelin ortası ve yönü (jeneratöre göre, cm). Panelin +Y'si dışarı (oyuncuya), +X'i oyuncunun sağına bakar.
+	UPROPERTY(EditAnywhere, Category = "NL|Repair Panel") FTransform RepairPanelTransform;
+	// Barın eni ve boyu (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Repair Panel") FVector2D RepairPanelSize = FVector2D(54.f, 9.f);
+	// Işıma çarpanı (gündüz de okunsun)
+	UPROPERTY(EditAnywhere, Category = "NL|Repair Panel") float RepairPanelGlow = 1.f;
+	// Boşsa M_NL_Glow. Color ve Intensity parametreleri olmalı
+	UPROPERTY(EditAnywhere, Category = "NL|Repair Panel") TObjectPtr<class UMaterialInterface> RepairPanelMaterial;
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<USceneComponent> PanelRoot;
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UStaticMeshComponent> PanelTrack;
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UStaticMeshComponent> PanelZone;
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UStaticMeshComponent> PanelNeedle;
+	UPROPERTY(Transient) TArray<TObjectPtr<UStaticMeshComponent>> PanelPips;
+	UPROPERTY(Transient) TArray<TObjectPtr<UMaterialInstanceDynamic>> PanelMIDs;
+
 private:
+	bool bPanelInUse = false;
+	float PanelMistakeTimer = 0.f;
+	bool CanSeePanel(const ANLPlayerCharacter* Player) const;
+	void ShowPanel(bool bShow);
+	void UpdatePanel(float DeltaSeconds);
+	void PaintPanel(UStaticMeshComponent* C, const FLinearColor& Color, float Intensity);
 	float Fuel = 0.f;
 	bool bBroken = false;
 	float BreakdownTimer = 0.f;

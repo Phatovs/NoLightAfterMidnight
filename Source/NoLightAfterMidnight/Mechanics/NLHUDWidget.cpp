@@ -17,9 +17,11 @@
 #include "Engine/TextureRenderTarget2D.h"
 #include "Engine/Texture2D.h"
 #include "Styling/CoreStyle.h"
+#include "Brushes/SlateRoundedBoxBrush.h"
 #include "Misc/DateTime.h"
 #include "NLInteractable.h"
 #include "NLHideDoor.h"
+#include "NLAmbienceDirector.h"
 #include "EngineUtils.h"
 #include "Blueprint/WidgetLayoutLibrary.h"
 #include "Engine/GameViewportClient.h"
@@ -142,15 +144,14 @@ void UNLHUDWidget::BuildDefaultLayout()
 		UCanvasPanelSlot* XS = Root->AddChildToCanvas(Crosshair);
 		XS->SetAnchors(FAnchors(0.5f, 0.5f));
 		XS->SetAlignment(FVector2D(0.5f, 0.5f));
-		XS->SetSize(FVector2D(20.f, 20.f));
+		XS->SetSize(FVector2D(10.f, 10.f));
 		Crosshair->SetRenderTransformPivot(FVector2D(0.5f, 0.5f));
-		const FLinearColor C(1.f, 1.f, 1.f, 0.75f);
-		// Ortası boş artı (4 kısa çizgi) + merkez noktası
-		CrosshairParts.Add(MakeRect(Crosshair, TEXT("CrossL"), FVector2D(0.f, 9.f), FVector2D(6.f, 2.f), C));
-		CrosshairParts.Add(MakeRect(Crosshair, TEXT("CrossR"), FVector2D(14.f, 9.f), FVector2D(6.f, 2.f), C));
-		CrosshairParts.Add(MakeRect(Crosshair, TEXT("CrossT"), FVector2D(9.f, 0.f), FVector2D(2.f, 6.f), C));
-		CrosshairParts.Add(MakeRect(Crosshair, TEXT("CrossB"), FVector2D(9.f, 14.f), FVector2D(2.f, 6.f), C));
-		CrosshairParts.Add(MakeRect(Crosshair, TEXT("CrossDot"), FVector2D(9.f, 9.f), FVector2D(2.f, 2.f), C));
+		// Sade yuvarlak nokta; arkasında hafif koyu halka (aydınlık yüzeylerde de seçilsin)
+		UImage* Halo = MakeRect(Crosshair, TEXT("CrossHalo"), FVector2D(0.f, 0.f), FVector2D(10.f, 10.f), FLinearColor::White);
+		Halo->SetBrush(FSlateRoundedBoxBrush(FLinearColor(0.f, 0.f, 0.f, 0.35f), 5.f));
+		UImage* Dot = MakeRect(Crosshair, TEXT("CrossDot"), FVector2D(2.5f, 2.5f), FVector2D(5.f, 5.f), FLinearColor(1.f, 1.f, 1.f, 0.75f));
+		Dot->SetBrush(FSlateRoundedBoxBrush(FLinearColor::White, 2.5f));
+		CrosshairParts.Add(Dot);
 	}
 	FuelCanText = MakeText(Root, TEXT("FuelCanText"), TEXT("Carrying fuel can"), 16, FVector2D(0, 1), FVector2D(0, 1), FVector2D(40, -60), Dim);
 	BuildStaminaGauge(Root);
@@ -413,7 +414,12 @@ void UNLHUDWidget::BuildCameraLayout(UCanvasPanel* Root)
 	FeedTimestampText->SetFont(CCTVFont(30));
 
 	// --- Alt orta: kontroller ---
-	UTextBlock* Help = MakeText(Cam, TEXT("CamHelp"), TEXT("[A/D] CAMERA  [1-8] SELECT  [SPACE] LIGHT  [E] STAND UP"), 13,
+	BuildBurnOverlay(Cam);
+	BuildCameraMap(Cam);
+	// Aktif kameranın adı haritanın başlığında; sol üstteki eski ad gizli
+	SetShown(CameraNameText, false);
+
+	UTextBlock* Help = MakeText(Cam, TEXT("CamHelp"), TEXT("[CLICK MAP] CAMERA  [HOLD MOUSE ON ARROW] TURN  [SPACE] LIGHT  [E] STAND UP"), 13,
 		FVector2D(0.5f, 1), FVector2D(0.5f, 1), FVector2D(0, -34), FLinearColor(0.7f, 0.7f, 0.7f, 0.55f));
 	Help->SetFont(CCTVFont(13));
 }
@@ -443,6 +449,8 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 	}
 	SwitchStaticTimer = FMath::Max(0.f, SwitchStaticTimer - InDeltaTime);
 	const float Static = SwitchStaticDuration > 0.f ? SwitchStaticTimer / SwitchStaticDuration : 0.f;
+	// Lurker görüntüdeyse parazit (0-1)
+	const float Interf = Cam ? Cam->GetInterference() : 0.f;
 
 	// Karıncalanma: sabit kare hızında rastgele kaydır/çevir
 	NoiseTimer -= InDeltaTime;
@@ -456,14 +464,19 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 		}
 		if (CameraFeedImage)
 		{
-			const float Flicker = FMath::FRandRange(0.9f, 1.f) * (1.f - 0.5f * Static);
+			const float Flicker = FMath::FRandRange(0.9f, 1.f) * (1.f - 0.5f * Static) * (1.f - Interf * FMath::FRandRange(0.f, 0.35f));
 			CameraFeedImage->SetColorAndOpacity(FLinearColor(Flicker, Flicker, Flicker, 1.f));
+			// Parazit: görüntü titrer, yer yer kayar (ama hiç gitmez)
+			const bool bTear = Interf > 0.05f && FMath::FRand() < Interf * 0.5f;
+			CameraFeedImage->SetRenderTranslation(FVector2D(FMath::FRandRange(-1.f, 1.f) * (bTear ? 40.f : 10.f) * Interf, FMath::FRandRange(-1.f, 1.f) * 4.f * Interf));
 		}
 	}
 	if (FeedNoiseImage)
 	{
-		FeedNoiseImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, FMath::Clamp(NoiseOpacity + 0.75f * Static, 0.f, 1.f)));
+		FeedNoiseImage->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, FMath::Clamp(NoiseOpacity + 0.75f * Static + 0.5f * Interf, 0.f, 1.f)));
 	}
+	// Lurker yanması (nişangahtan yayılan ateş)
+	TickBurnOverlay(Cam);
 
 	// Ekrandan aşağı kayan parlak bant
 	if (FeedRollBar)
@@ -482,17 +495,10 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 		CameraNameText->SetText(FText::FromString(FString::Printf(TEXT("CAM %d %s"), ActiveIndex + 1, *Label.ToUpper().ToString())));
 	}
 
-	// Sağ üst: gece + kamera ızgarası, aktif olan [ ] içinde
-	if (CameraMapText && Desk)
+	// Sağ üst: gece (kamera seçimi sağ alttaki haritada)
+	if (CameraMapText && GM)
 	{
-		FString Map = GM ? FString::Printf(TEXT("NIGHT %d/%d\n"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays()) : FString();
-		const int32 Num = Desk->GetCameras().Num();
-		for (int32 i = 0; i < Num; ++i)
-		{
-			Map += (i == ActiveIndex) ? FString::Printf(TEXT("[%d]"), i + 1) : FString::Printf(TEXT(" %d "), i + 1);
-			if (i % 4 == 3 && i != Num - 1) Map += TEXT("\n");
-		}
-		CameraMapText->SetText(FText::FromString(Map));
+		CameraMapText->SetText(FText::FromString(FString::Printf(TEXT("NIGHT %d/%d"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays())));
 	}
 
 	// Orta: nişangah ışık hazır mı
@@ -619,7 +625,7 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		const bool bShowCross = Mode == ENLPlayerMode::Walking && !Player->IsBusy();
 		SetShown(Crosshair, bShowCross);
 		CrosshairFocus = FMath::FInterpTo(CrosshairFocus, Player->GetFocusedActor() ? 1.f : 0.f, InDeltaTime, 14.f);
-		Crosshair->SetRenderScale(FVector2D(1.f + 0.45f * CrosshairFocus));
+		Crosshair->SetRenderScale(FVector2D(1.f + 0.35f * CrosshairFocus));
 		const FLinearColor C = FMath::Lerp(FLinearColor(1.f, 1.f, 1.f, 0.6f), FLinearColor(1.f, 0.95f, 0.75f, 1.f), CrosshairFocus);
 		for (UImage* Part : CrosshairParts) if (Part) Part->SetColorAndOpacity(C);
 	}
@@ -653,6 +659,7 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 			}
 		}
 		TickCameraOverlay(MyGeometry, InDeltaTime, Desk, Generator);
+		TickCameraControls(InDeltaTime, Player->GetCurrentDesk());
 	}
 	else
 	{
@@ -670,7 +677,8 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	const bool bRepairing = Mode == ENLPlayerMode::Repairing && RepairGen;
 	const ANLHideDoor* HoldDoor = Mode == ENLPlayerMode::HoldingDoor ? Player->GetHoldDoor() : nullptr;
 	const bool bDoorCheck = HoldDoor && HoldDoor->IsCheckWindowOpen();
-	SetShown(RepairPanel, bRepairing || bDoorCheck);
+	// Jeneratörün kendi üstündeki panel kullanılıyorsa ekrandaki bar çıkmaz
+	SetShown(RepairPanel, (bRepairing && !RepairGen->IsRepairPanelInUse()) || bDoorCheck);
 	if (RepairLabel)
 	{
 		RepairLabel->SetText(FText::FromString(bDoorCheck ? TEXT("HOLD THE DOOR!  press [SPACE] in the zone") : TEXT("REPAIRING...  press [SPACE] in the green zone")));
@@ -829,27 +837,30 @@ void UNLHUDWidget::TickInteractMarkers(float InDeltaTime, const ANLPlayerCharact
 	// Ekranın görünür alanında mı (kenarlardan biraz pay)
 	auto IsOnScreen = [&ViewSize](const FVector2D& P) { return P.X > 30.f && P.Y > 30.f && P.X < ViewSize.X - 30.f && P.Y < ViewSize.Y - 30.f; };
 
+	const TActorIterator<ANLAmbienceDirector> Amb(GetWorld());
+	const float ShowDistance = Amb && Amb->GetIndoorAlpha() > 0.5f ? MarkerIndoorShowDistance : MarkerShowDistance;
+
+	// 1) Hangi işaretler görünebilir
+	TArray<FInteractMarker*, TInlineAllocator<32>> Candidates;
 	for (FInteractMarker& M : Markers)
 	{
 		AActor* Target = M.Target.Get();
-		UImage* Circle = M.Circle.Get();
-		UTextBlock* Key = M.Key.Get();
-		UTextBlock* Label = M.Label.Get();
-		if (!Target || !Circle || !Key || !Label) continue;
-
-		float WantAlpha = 0.f;
-		FVector2D ScreenPos = FVector2D::ZeroVector;
+		float& WantAlpha = M.WantAlpha;
+		FVector2D& ScreenPos = M.ScreenPos;
+		WantAlpha = 0.f;
+		if (!Target) continue;
 		const INLInteractable* I = Cast<INLInteractable>(Target);
 
 		if (bActive && !Target->IsHidden() && I && I->CanInteract(Player))
 		{
 			// Nesnenin üst yüzeyinin biraz üstü
 			const FBox Box = Target->GetComponentsBoundingBox();
-			const FVector Point(Box.GetCenter().X, Box.GetCenter().Y, Box.Max.Z + MarkerHeightOffset);
+			FVector Point(Box.GetCenter().X, Box.GetCenter().Y, Box.Max.Z + MarkerHeightOffset);
+			I->GetMarkerPoint(Point);
 			const float Dist = FVector::Dist(CamLoc, Point);
 			const bool bInFront = FVector::DotProduct((Point - CamLoc).GetSafeNormal(), CamFwd) > 0.1f;
 
-			if (Dist < MarkerShowDistance && bInFront)
+			if ((Dist < ShowDistance || Target == Focused) && bInFront)
 			{
 				// Duvarın arkasındaysa gösterme
 				FHitResult Hit;
@@ -861,7 +872,7 @@ void UNLHUDWidget::TickInteractMarkers(float InDeltaTime, const ANLPlayerCharact
 				if (!bBlocked && PC->ProjectWorldLocationToScreen(Point, Pixel, true) && IsOnScreen(Pixel))
 				{
 					ScreenPos = Pixel / ViewportScale;
-					WantAlpha = FMath::Clamp((MarkerShowDistance - Dist) / FMath::Max(MarkerFadeDistance, 1.f), 0.f, 1.f);
+					WantAlpha = Target == Focused ? 1.f : FMath::Clamp((ShowDistance - Dist) / FMath::Max(MarkerFadeDistance, 1.f), 0.f, 1.f);
 				}
 			}
 
@@ -871,7 +882,27 @@ void UNLHUDWidget::TickInteractMarkers(float InDeltaTime, const ANLPlayerCharact
 				ScreenPos = ViewCenter / ViewportScale - FVector2D(0.f, 58.f);
 				WantAlpha = 1.f;
 			}
+			// Bakılan her zaman ilk; sonra bakış yönüne ve oyuncuya yakın olan
+			M.Score = Target == Focused ? -1.f : Dist * (2.f - FVector::DotProduct((Point - CamLoc).GetSafeNormal(), CamFwd));
 		}
+		if (WantAlpha > 0.f) Candidates.Add(&M);
+	}
+
+	// 2) En fazla MarkerMaxVisible tanesi kalır (görünenler titremesin diye biraz öncelikli)
+	Candidates.Sort([](const FInteractMarker& A, const FInteractMarker& B) { return A.Score * (A.Alpha > 0.5f ? 0.9f : 1.f) < B.Score * (B.Alpha > 0.5f ? 0.9f : 1.f); });
+	for (int32 i = FMath::Max(MarkerMaxVisible, 1); i < Candidates.Num(); ++i) Candidates[i]->WantAlpha = 0.f;
+
+	// 3) Çiz
+	for (FInteractMarker& M : Markers)
+	{
+		AActor* Target = M.Target.Get();
+		UImage* Circle = M.Circle.Get();
+		UTextBlock* Key = M.Key.Get();
+		UTextBlock* Label = M.Label.Get();
+		if (!Target || !Circle || !Key || !Label) continue;
+		const INLInteractable* I = Cast<INLInteractable>(Target);
+		const float WantAlpha = M.WantAlpha;
+		const FVector2D ScreenPos = M.ScreenPos;
 
 		// Bakılan nesne: büyür, içinde E; yanında eylem yazısı. Bilgi yazısında ("[E]" yok) E çıkmaz.
 		const bool bFocused = WantAlpha > 0.f && Target == Focused;

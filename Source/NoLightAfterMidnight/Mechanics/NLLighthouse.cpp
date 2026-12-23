@@ -1,4 +1,6 @@
 #include "NLLighthouse.h"
+#include "NLSwingDoor.h"
+#include "Kismet/GameplayStatics.h"
 #include "NLEnvKit.h"
 #include "NLPowerSubsystem.h"
 #include "Components/StaticMeshComponent.h"
@@ -13,7 +15,7 @@ namespace NLLH
 	// Kit meshinin ölçüleri (Scripts/nl_env_kit.py)
 	constexpr float MeshBaseR = 260.f, MeshTopR = 170.f, MeshH = 1000.f;
 	constexpr float RoomBottom = 40.f, RoomTop = 330.f;
-	constexpr float GalleryR = 232.f, LanternWall = 70.f, GlassH = 180.f;
+	constexpr float GalleryR = 270.f, LanternWall = 70.f, GlassH = 180.f;
 }
 
 ANLLighthouse::ANLLighthouse()
@@ -39,7 +41,15 @@ ANLLighthouse::ANLLighthouse()
 	NL_KIT_MESH(Tower, "SM_NL_LH_Tower");
 	NL_KIT_MESH(Gallery, "SM_NL_LH_Gallery");
 	NL_KIT_MESH(LanternRoom, "SM_NL_LH_LanternRoom");
-	NL_KIT_MESH(InteriorLantern, "SM_NL_Lantern");
+	NL_KIT_MESH(InteriorLantern, "SM_NL_GuideLantern");
+	HouseMesh = SM(TEXT("House"), true);
+	NL_KIT_MESH(HouseMesh, "SM_NL_LH_House");
+	{
+		static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> HD(TEXT("/Game/Environment/Kit/SM_NL_LH_DoorHouse.SM_NL_LH_DoorHouse"));
+		static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> TD(TEXT("/Game/Environment/Kit/SM_NL_LH_DoorTower.SM_NL_LH_DoorTower"));
+		HouseDoorMesh = HD.Get();
+		TowerDoorMesh = TD.Get();
+	}
 
 	Boards = MakeISM(this, Root, TEXT("Boards"), true);
 	Windows = MakeISM(this, Root, TEXT("Windows"), false);
@@ -68,11 +78,19 @@ ANLLighthouse::ANLLighthouse()
 	{
 		B->SetupAttachment(Rotor);
 		B->SetCastShadow(false);
+		// Hareketli küçük obje: uzaklık alanı / Lumen sahnesine girmesin (her kare güncelleme maliyeti)
+		B->bAffectDistanceFieldLighting = false;
+		B->bAffectDynamicIndirectLighting = false;
+		B->bVisibleInRayTracing = false;
 		B->SetMobility(EComponentMobility::Movable);
 		NL_KIT_MESH(B, "SM_NL_LH_Beam");
 	}
 	Lens->SetMobility(EComponentMobility::Movable);
 	Lens->SetCastShadow(false);
+	// Hareketli küçük obje: uzaklık alanı / Lumen sahnesine girmesin (her kare güncelleme maliyeti)
+	Lens->bAffectDistanceFieldLighting = false;
+	Lens->bAffectDynamicIndirectLighting = false;
+	Lens->bVisibleInRayTracing = false;
 
 	auto Spot = [this](FName Name)
 	{
@@ -100,6 +118,8 @@ ANLLighthouse::ANLLighthouse()
 	InteriorLight = Point(TEXT("InteriorLight"), Root);
 	InteriorLight->SetCastShadows(true);   // oda küçük; tek gölgeli lamba
 	InteriorLight->SetLightColor(FLinearColor(1.f, 0.62f, 0.3f));
+	HouseLight = Point(TEXT("HouseLight"), Root);
+	HouseLight->SetLightColor(FLinearColor(1.f, 0.66f, 0.36f));
 }
 
 float ANLLighthouse::RadiusAt(float Z) const
@@ -123,7 +143,13 @@ void ANLLighthouse::Layout()
 	const float Sz = TowerHeight / MeshH;
 	const float H = bBuildTower ? TowerHeight : 0.f;
 
-	for (UStaticMeshComponent* C : { Base.Get(), Tower.Get(), Gallery.Get(), LanternRoom.Get(), InteriorLantern.Get() }) C->SetVisibility(bBuildTower);
+	for (UStaticMeshComponent* C : { Base.Get(), Tower.Get(), Gallery.Get(), LanternRoom.Get() }) C->SetVisibility(bBuildTower);
+	// Kulenin içi merdivenli boş gövde: asılı fener yok, lamba gövdenin ortasında
+	InteriorLantern->SetVisibility(false);
+	const bool bHouse = bBuildTower && bBuildHouse;
+	HouseMesh->SetVisibility(bHouse);
+	HouseMesh->SetCollisionEnabled(bHouse ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
+	HouseLight->SetVisibility(bHouse);
 	for (UStaticMeshComponent* C : { Base.Get(), Tower.Get(), Gallery.Get(), LanternRoom.Get() }) C->SetCollisionEnabled(bBuildTower ? ECollisionEnabled::QueryAndPhysics : ECollisionEnabled::NoCollision);
 	Boards->ClearInstances();
 	Windows->ClearInstances();
@@ -140,7 +166,8 @@ void ANLLighthouse::Layout()
 	Tower->SetRelativeScale3D(FVector(Sxy, Sxy, Sz));
 	Base->SetRelativeScale3D(FVector(Sxy, Sxy, 0.75f));
 	Gallery->SetRelativeLocation(FVector(0, 0, H));
-	Gallery->SetRelativeScale3D(FVector((TopR + 55.f) / GalleryR, (TopR + 55.f) / GalleryR, 1.f));
+	// Balkon ölçeklenmez: üstünde yürünür (genişlik oyuncuya göre)
+	Gallery->SetRelativeScale3D(FVector::OneVector);
 	LanternRoom->SetRelativeLocation(FVector(0, 0, H + 14.f));
 	LanternRoom->SetRelativeScale3D(FVector(Sxy, Sxy, 1.f));
 	const float RotorZ = bBuildTower ? H + 14.f + LanternWall + GlassH * 0.5f : 0.f;
@@ -170,13 +197,21 @@ void ANLLighthouse::Layout()
 	InteriorLight->SetVisibility(bBuildTower);
 	if (!bBuildTower) return;
 
+	// Bekçi evi: kulenin +X yanında, zemini kulenin zemin katıyla aynı hizada (ölçeklenmez)
+	HouseMesh->SetRelativeLocationAndRotation(FVector(0.f, 0.f, RoomBottom * Sz), FRotator::ZeroRotator);
+	HouseMesh->SetRelativeScale3D(FVector::OneVector);
+	HouseLight->SetRelativeLocation(FVector(530.f, 0.f, RoomBottom * Sz + 236.f));
+	HouseLight->SetIntensity(HouseLampIntensity);
+	HouseLight->SetAttenuationRadius(800.f);
+
 	// Zemin katı: tavandan sarkan fener + lamba
 	InteriorLantern->SetRelativeLocation(FVector(0, 0, CeilingZ - 4.f));
-	InteriorLight->SetRelativeLocation(FVector(0, 0, CeilingZ - 40.f));
+	// Merdiven boşluğunun ortasında, duvara yakın (merkez sütunun gölgesi az düşsün)
+	InteriorLight->SetRelativeLocation(FVector(-120.f, 0.f, 560.f * Sz));
 	InteriorLight->SetIntensity(InteriorLampIntensity);
 	InteriorLight->SetAttenuationRadius(900.f);
 
-	if (bDoorPanel)
+	if (bDoorPanel && !bHouse)
 	{
 	// Açık kapı (+X): kanat dışarı doğru açılmış
 	const float DoorR = RadiusAt(RoomBottom * Sz + 100.f);
@@ -238,16 +273,26 @@ void ANLLighthouse::BeginPlay()
 		}
 	}
 	LensMID = Lens->CreateAndSetMaterialInstanceDynamic(0);
+	SpawnDoors();
+	if (HouseMesh)
+	{
+		const int32 G = HouseMesh->GetMaterialIndex(TEXT("MI_NL_WindowGlow"));
+		if (G != INDEX_NONE) HouseGlassMID = HouseMesh->CreateDynamicMaterialInstance(G);
+	}
+	Stutter.Interval = FVector2D(14.f, 35.f);
 	ApplyLit(1.f);
 }
 
-void ANLLighthouse::ApplyLit(float Alpha)
+void ANLLighthouse::ApplyLit(float InAlpha)
 {
-	LitAlpha = Alpha;
+	LitAlpha = InAlpha;
+	const float Alpha = InAlpha * StutterMul;
 	SpotA->SetIntensity(BeamIntensity * Alpha);
 	SpotB->SetIntensity(BeamIntensity * Alpha);
 	RoomLight->SetIntensity(15.f * Alpha);
 	if (bBuildTower) InteriorLight->SetIntensity(InteriorLampIntensity * Alpha);
+	if (bBuildTower && bBuildHouse) HouseLight->SetIntensity(HouseLampIntensity * Alpha);
+	if (HouseGlassMID) HouseGlassMID->SetScalarParameterValue(TEXT("Intensity"), 0.24f * Alpha + 0.005f);
 	for (UMaterialInstanceDynamic* M : BeamMIDs) if (M) M->SetScalarParameterValue(TEXT("Intensity"), BeamGlow * Alpha);
 	if (LensMID) LensMID->SetScalarParameterValue(TEXT("Intensity"), 2.5f * Alpha + 0.02f);
 	const bool bOn = Alpha > 0.001f;
@@ -282,6 +327,14 @@ void ANLLighthouse::Tick(float DeltaSeconds)
 			if (Power->GetGenerator()) bWant = Power->HasPower();
 		}
 	}
+	// Tekleme: lamba yanıyorken ara ara kırpar
+	const float M = LitAlpha > 0.5f ? Stutter.Update(GetWorld()->GetTimeSeconds()) : 1.f;
+	if (!FMath::IsNearlyEqual(M, StutterMul))
+	{
+		StutterMul = M;
+		ApplyLit(LitAlpha);
+	}
+
 	const float Target = bWant ? 1.f : 0.f;
 	if (!FMath::IsNearlyEqual(LitAlpha, Target))
 	{
@@ -304,4 +357,32 @@ void ANLLighthouse::AimAt(const FVector& WorldPoint, float Speed)
 	}
 	AimPoint = WorldPoint;
 	AimSpeed = Speed;
+}
+
+void ANLLighthouse::SpawnDoors()
+{
+	using namespace NLLH;
+	if (!bBuildTower || !bBuildHouse || !GetWorld() || !GetWorld()->IsGameWorld()) return;
+	const float Sxy = BaseRadius / MeshBaseR;
+	const float Sz = TowerHeight / MeshH;
+	const float FloorZ = RoomBottom * Sz;
+	auto Make = [this](UStaticMesh* Mesh, const FVector& LocalPos, float LocalYaw, float OpenAngle)
+	{
+		FActorSpawnParameters SP;
+		SP.Owner = this;
+		const FTransform T = FTransform(FRotator(0.f, LocalYaw, 0.f), LocalPos) * GetActorTransform();
+		ANLSwingDoor* D = GetWorld()->SpawnActorDeferred<ANLSwingDoor>(ANLSwingDoor::StaticClass(), T, this);
+		if (!D) return;
+		D->OpenAngle = OpenAngle;
+		UGameplayStatics::FinishSpawningActor(D, T);
+		D->SetLeafMesh(Mesh);
+		D->AttachToComponent(Root, FAttachmentTransformRules::KeepWorldTransform);
+		Doors.Add(D);
+	};
+	// Evin kapısı: giriş çıkıntısının ön duvarında (X 615..725, duvar Y -240..-220), içeri (+Y) açılır
+	Make(HouseDoorMesh, FVector(617.f, -230.f, FloorZ), 0.f, 95.f);
+	// Kulenin kapısı: DOOR_A (300) derecede, duvarın ortasında; kanat kapalıyken teğet doğrultuda, içeri açılır
+	const float DoorA = 300.f;
+	const FVector Hinge = FRotator(0.f, DoorA, 0.f).RotateVector(FVector(245.f * Sxy, -58.f, 0.f)) + FVector(0.f, 0.f, FloorZ);
+	Make(TowerDoorMesh, Hinge, DoorA + 90.f, 90.f);
 }

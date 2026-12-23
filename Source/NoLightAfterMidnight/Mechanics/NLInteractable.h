@@ -25,4 +25,7 @@ public:
 	virtual FText GetInteractPrompt(const ANLPlayerCharacter* Player) const { return FText::GetEmpty(); }
 
 	virtual bool CanInteract(const ANLPlayerCharacter* Player) const { return true; }
+
+	// Ekrandaki yuvarlak işaretin yeri. false: nesnenin üst yüzeyinin biraz üstü (varsayılan)
+	virtual bool GetMarkerPoint(FVector& OutPoint) const { return false; }
 };

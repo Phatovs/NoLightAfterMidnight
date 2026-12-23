@@ -1,4 +1,7 @@
 #include "NLPlayerCharacter.h"
+#include "NLMotherHouse.h"
+#include "NLTeddyBear.h"
+#include "NLDrawer.h"
 #include "Components/InstancedStaticMeshComponent.h"
 #include "NLDefaults.h"
 #include "NLFlashlightComponent.h"
@@ -30,8 +33,18 @@
 #include "GenericPlatform/GenericPlatformInputDeviceMapper.h"
 #include "Engine/GameViewportClient.h"
 #include "NLFlashlightCharger.h"
+#include "NLGuideLanterns.h"
+#include "NLLighthouse.h"
+#include "NLSwingDoor.h"
+#include "RHI.h"
+#include "Containers/Ticker.h"
+#include "Components/PointLightComponent.h"
 #include "NLDrowned.h"
 #include "NLSecurityCamera.h"
+#include "Blueprint/WidgetLayoutLibrary.h"
+#include "NLLurker.h"
+#include "NLWallSwitch.h"
+#include "NLRepelLamp.h"
 #include "NLRunner.h"
 #include "NLSaboteur.h"
 #include "NLHideDoor.h"
@@ -99,14 +112,31 @@ ANLPlayerCharacter::ANLPlayerCharacter()
 	FlashlightMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("FlashlightMesh"));
 	FlashlightMesh->SetupAttachment(FlashlightPivot);
 	FlashlightMesh->SetStaticMesh(CylinderFinder.Get());
-	FlashlightMesh->SetRelativeLocationAndRotation(FVector(8.f, 0.f, 0.f), FRotator(-90.f, 0.f, 0.f));
-	FlashlightMesh->SetRelativeScale3D(FVector(0.045f, 0.045f, 0.22f));
+	// Kitteki eski tip metal fener (orijin arka kapak, +X'e bakar); yoksa düz silindir
+	static ConstructorHelpers::FObjectFinderOptional<UStaticMesh> FlashModel(TEXT("/Game/Environment/Kit/SM_NL_Flashlight.SM_NL_Flashlight"));
+	if (FlashModel.Succeeded())
+	{
+		FlashlightMesh->SetStaticMesh(FlashModel.Get());
+		FlashlightMesh->SetRelativeLocation(FVector(-10.f, 0.f, 0.f));
+		FlashlightMesh->SetRelativeScale3D(FVector(1.35f));
+	}
+	else
+	{
+		static ConstructorHelpers::FObjectFinder<UMaterialInterface> FlashMetal(TEXT("/Game/Environment/Materials/MI_NL_Metal.MI_NL_Metal"));
+		if (FlashMetal.Succeeded()) FlashlightMesh->SetMaterial(0, FlashMetal.Object);
+		FlashlightMesh->SetRelativeLocationAndRotation(FVector(8.f, 0.f, 0.f), FRotator(-90.f, 0.f, 0.f));
+		FlashlightMesh->SetRelativeScale3D(FVector(0.045f, 0.045f, 0.22f));
+	}
 	FlashlightMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	FlashlightMesh->SetCastShadow(false);
+	// Hareketli küçük obje: uzaklık alanı / Lumen sahnesine girmesin (her kare güncelleme maliyeti)
+	FlashlightMesh->bAffectDistanceFieldLighting = false;
+	FlashlightMesh->bAffectDynamicIndirectLighting = false;
+	FlashlightMesh->bVisibleInRayTracing = false;
 
 	Flashlight = CreateDefaultSubobject<UNLFlashlightComponent>(TEXT("Flashlight"));
 	Flashlight->SetupAttachment(FlashlightPivot);
-	Flashlight->SetRelativeLocation(FVector(20.f, 0.f, 0.f));
+	Flashlight->SetRelativeLocation(FVector(21.f, 0.f, 0.f));
 
 	// Taşınan benzin bidonu (sol elde)
 	CarryCanPivot = CreateDefaultSubobject<USceneComponent>(TEXT("CarryCanPivot"));
@@ -114,6 +144,10 @@ ANLPlayerCharacter::ANLPlayerCharacter()
 
 	CarryCanMesh = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("CarryCanMesh"));
 	CarryCanMesh->SetupAttachment(CarryCanPivot);
+	// Hareketli küçük obje: uzaklık alanı / Lumen sahnesine girmesin (her kare güncelleme maliyeti)
+	CarryCanMesh->bAffectDistanceFieldLighting = false;
+	CarryCanMesh->bAffectDynamicIndirectLighting = false;
+	CarryCanMesh->bVisibleInRayTracing = false;
 	CarryCanMesh->SetStaticMesh(CylinderFinder.Get());
 	CarryCanMesh->SetRelativeLocation(FVector(0.f, 0.f, -20.f));
 	CarryCanMesh->SetRelativeScale3D(FVector(0.22f, 0.22f, 0.36f));
@@ -201,8 +235,6 @@ void ANLPlayerCharacter::BuildInput()
 	InteractAction   = MakeAction(TEXT("IA_Interact"), false);
 	SpaceAction      = MakeAction(TEXT("IA_Space"), false);
 	FlashlightAction = MakeAction(TEXT("IA_Flashlight"), false);
-	CameraNextAction = MakeAction(TEXT("IA_CameraNext"), false);
-	CameraPrevAction = MakeAction(TEXT("IA_CameraPrev"), false);
 
 	// WASD -> 2D eksen: W=+Y, S=-Y, D=+X, A=-X
 	{
@@ -223,10 +255,6 @@ void ANLPlayerCharacter::BuildInput()
 	MappingContext->MapKey(InteractAction, EKeys::E);
 	MappingContext->MapKey(SpaceAction, EKeys::SpaceBar);
 	MappingContext->MapKey(FlashlightAction, EKeys::F);
-	MappingContext->MapKey(CameraNextAction, EKeys::Right);
-	MappingContext->MapKey(CameraNextAction, EKeys::D);
-	MappingContext->MapKey(CameraPrevAction, EKeys::Left);
-	MappingContext->MapKey(CameraPrevAction, EKeys::A);
 
 	// ESC (editörde ESC oyunu durdurur: P de çalışır) - oyun dururken de tetiklenir
 	PauseAction = MakeAction(TEXT("IA_Pause"), false);
@@ -242,15 +270,6 @@ void ANLPlayerCharacter::BuildInput()
 	DebugEndDayAction = MakeAction(TEXT("IA_DebugEndDay"), false);
 	MappingContext->MapKey(DebugEndDayAction, EKeys::F9);
 #endif
-
-	const FKey NumberKeys[8] = { EKeys::One, EKeys::Two, EKeys::Three, EKeys::Four,
-	                             EKeys::Five, EKeys::Six, EKeys::Seven, EKeys::Eight };
-	for (int32 i = 0; i < 8; ++i)
-	{
-		UInputAction* Sel = MakeAction(*FString::Printf(TEXT("IA_Cam%d"), i + 1), false);
-		CameraSelectActions.Add(Sel);
-		MappingContext->MapKey(Sel, NumberKeys[i]);
-	}
 }
 
 void ANLPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputComponent)
@@ -281,12 +300,6 @@ void ANLPlayerCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 	EIC->BindAction(FlashlightAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnFlashlight);
 	EIC->BindAction(DropAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnDrop);
 	EIC->BindAction(PauseAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnPause);
-	EIC->BindAction(CameraNextAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnCameraNext);
-	EIC->BindAction(CameraPrevAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnCameraPrev);
-	for (UInputAction* Sel : CameraSelectActions)
-	{
-		EIC->BindAction(Sel, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnCameraSelect);
-	}
 	if (DebugEndDayAction)
 	{
 		EIC->BindAction(DebugEndDayAction, ETriggerEvent::Started, this, &ANLPlayerCharacter::OnDebugEndDay);
@@ -374,27 +387,29 @@ void ANLPlayerCharacter::OnFlashlight()
 	if (Mode != ENLPlayerMode::Dead) Flashlight->Toggle();
 }
 
-void ANLPlayerCharacter::OnCameraNext()
+void ANLPlayerCharacter::UpdateMonitorCursor()
 {
-	if (Mode == ENLPlayerMode::Seated && CurrentDesk.IsValid()) CurrentDesk->NextCamera();
-}
-
-void ANLPlayerCharacter::OnCameraPrev()
-{
-	if (Mode == ENLPlayerMode::Seated && CurrentDesk.IsValid()) CurrentDesk->PreviousCamera();
-}
-
-void ANLPlayerCharacter::OnCameraSelect(const FInputActionInstance& Instance)
-{
-	if (Mode != ENLPlayerMode::Seated || !CurrentDesk.IsValid()) return;
-
-	const UInputAction* Source = Instance.GetSourceAction();
-	for (int32 i = 0; i < CameraSelectActions.Num(); ++i)
+	// Masada kamera ekranındayken fare imleci görünür: kamera haritasına tıklanır, ok tuşlarının üstünde durulur
+	APlayerController* PC = Cast<APlayerController>(GetController());
+	if (!PC) return;
+	const bool bWant = IsAtMonitor() && !PauseMenu;
+	if (bWant && (!bMonitorCursor || !PC->ShouldShowMouseCursor()))
 	{
-		if (CameraSelectActions[i].Get() == Source)
+		FInputModeGameAndUI InputMode;
+		// Odak oyun ekranında kalır: tıklamalar oyuna gider, kamera arayüzü her karede fareyi okur
+		InputMode.SetLockMouseToViewportBehavior(EMouseLockMode::LockAlways);
+		InputMode.SetHideCursorDuringCapture(false);
+		PC->SetInputMode(InputMode);
+		PC->SetShowMouseCursor(true);
+		bMonitorCursor = true;
+	}
+	else if (!bWant && bMonitorCursor)
+	{
+		bMonitorCursor = false;
+		if (!PauseMenu && Mode != ENLPlayerMode::UsingFuseBox)
 		{
-			CurrentDesk->SwitchToCamera(i);
-			return;
+			PC->SetInputMode(FInputModeGameOnly());
+			PC->SetShowMouseCursor(false);
 		}
 	}
 }
@@ -404,6 +419,7 @@ void ANLPlayerCharacter::OnCameraSelect(const FInputActionInstance& Instance)
 void ANLPlayerCharacter::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateMonitorCursor();
 
 	if (Mode == ENLPlayerMode::Walking && !IsBusy())
 	{
@@ -448,14 +464,102 @@ void ANLPlayerCharacter::UpdateFocus()
 	// 1) Artı doğrudan bir etkileşimli nesneye değiyorsa o seçilir
 	FHitResult Hit;
 	FCollisionQueryParams Params(SCENE_QUERY_STAT(NLInteract), false, this);
-	if (GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Fwd * InteractDistance, ECC_Visibility, Params) &&
-		Hit.GetActor() && Hit.GetActor()->Implements<UNLInteractable>())
+	const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Eye, Eye + Fwd * InteractDistance, ECC_Visibility, Params);
+
+	// Seçilen çekmecenin / dolabın hemen yanında (2,5 derece) ayıcık varsa küçük olan seçilir
+	auto PreferTeddy = [&]()
+	{
+		const FRotationMatrix Axes(Fwd.Rotation());
+		const FVector R = Axes.GetScaledAxis(EAxis::Y) * 0.044f, U = Axes.GetScaledAxis(EAxis::Z) * 0.044f;
+		for (const FVector& Off : { FVector::ZeroVector, -U, U, -R, R })
+		{
+			FHitResult Near;
+			if (!GetWorld()->LineTraceSingleByChannel(Near, Eye, Eye + (Fwd + Off).GetSafeNormal() * InteractDistance, ECC_Visibility, Params)) continue;
+			AActor* N = Near.GetActor();
+			if (!N || !N->IsA<ANLTeddyBear>() || !Cast<INLInteractable>(N)->CanInteract(this)) continue;
+			FocusedActor = N;
+			return;
+		}
+	};
+
+	// Masa: oturma yalnız sandalyeye ya da monitöre bakınca. Masanın geri kalanı çekmecelerin.
+	ANLSecurityDesk* HitDesk = bHit ? Cast<ANLSecurityDesk>(Hit.GetActor()) : nullptr;
+	const bool bMonitor = HitDesk && HitDesk->IsMonitor(Hit.GetComponent());
+	const bool bChair = HitDesk && HitDesk->IsChair(Hit.GetComponent());
+	if (!bMonitor && !(bHit && Hit.GetActor() && Hit.GetActor()->IsA<ANLTeddyBear>()))
+	{
+		// Bakış çizgisinin ilk girdiği çekmece (kulpu dahil bütün kutusu); masa ve sandalye çekmeceyi örtmez
+		FHitResult Behind = Hit;
+		bool bBehind = bHit;
+		if (HitDesk)
+		{
+			FCollisionQueryParams Through = Params;
+			Through.AddIgnoredActor(HitDesk);
+			bBehind = GetWorld()->LineTraceSingleByChannel(Behind, Eye, Eye + Fwd * InteractDistance, ECC_Visibility, Through);
+		}
+		AActor* Drawer = bBehind && Behind.GetActor() && Behind.GetActor()->IsA<ANLDrawer>() ? Behind.GetActor() : nullptr;
+		if (!bChair)
+		{
+			float First = bBehind ? Behind.Distance + 1.f : InteractDistance;
+			for (const TWeakObjectPtr<AActor>& Weak : InteractableCache)
+			{
+				const ANLDrawer* D = Cast<ANLDrawer>(Weak.Get());
+				FVector At, Normal;
+				float Time = 0.f;
+				if (!D || !FMath::LineExtentBoxIntersection(D->GetBody()->Bounds.GetBox(), Eye, Eye + Fwd * InteractDistance, FVector::ZeroVector, At, Normal, Time)) continue;
+				if (Time * InteractDistance < First) { First = Time * InteractDistance; Drawer = Weak.Get(); }
+			}
+		}
+		if (!Drawer && !bChair && (HitDesk || !bHit || !Hit.GetActor() || !Hit.GetActor()->Implements<UNLInteractable>()))
+		{
+			// Tablaya / masanın yanına bakıyor: bakış çizgisine en yakın çekmece. Başka yerde yalnız çizgi çekmecenin dibinden geçiyorsa.
+			float NearestDist = HitDesk ? DeskDrawerSnap : 12.f;
+			for (const TWeakObjectPtr<AActor>& Weak : InteractableCache)
+			{
+				const ANLDrawer* D = Cast<ANLDrawer>(Weak.Get());
+				if (!D) continue;
+				const FBox Box = D->GetBody()->Bounds.GetBox();
+				if (FMath::Sqrt(Box.ComputeSquaredDistanceToPoint(Eye)) > InteractDistance) continue;
+				for (float Along = 20.f; Along <= (HitDesk || !bHit ? InteractDistance : Hit.Distance); Along += 5.f)
+				{
+					const float Gap = FMath::Sqrt(Box.ComputeSquaredDistanceToPoint(Eye + Fwd * Along));
+					if (Gap < NearestDist - 0.5f) { NearestDist = Gap; Drawer = Weak.Get(); }
+				}
+			}
+		}
+		if (Drawer)
+		{
+			FocusedActor = Drawer;
+			PreferTeddy();
+			return;
+		}
+	}
+	if (bMonitor || bChair)
+	{
+		FocusedActor = HitDesk;
+		return;
+	}
+	if (bHit && !HitDesk && Hit.GetActor() && Hit.GetActor()->Implements<UNLInteractable>())
 	{
 		const INLInteractable* I = Cast<INLInteractable>(Hit.GetActor());
 		if (I && I->CanInteract(this))
 		{
 			FocusedActor = Hit.GetActor();
+			if (FocusedActor->IsA<ANLSwingDoor>()) PreferTeddy();
 			return;
+		}
+	}
+	else if (bHit && !HitDesk)
+	{
+		// Monitörün kasası ayrı bir model: ona bakmak da monitöre bakmaktır
+		for (const TWeakObjectPtr<AActor>& Weak : InteractableCache)
+		{
+			ANLSecurityDesk* D = Cast<ANLSecurityDesk>(Weak.Get());
+			if (D && FVector::DistSquared(Hit.ImpactPoint, D->GetMonitorLocation()) < FMath::Square(D->GetMonitorCaseRadius()))
+			{
+				FocusedActor = D;
+				return;
+			}
 		}
 	}
 
@@ -469,7 +573,12 @@ void ANLPlayerCharacter::UpdateFocus()
 		const INLInteractable* I = Cast<INLInteractable>(A);
 		if (!I || !I->CanInteract(this)) continue;
 
-		const FBox Box = A->GetComponentsBoundingBox();
+		// Masada bakılacak yerler sandalye ve monitör; diğer nesnelerde kendi sınırı
+		TArray<FBox> Boxes;
+		if (const ANLSecurityDesk* D = Cast<ANLSecurityDesk>(A)) D->GetSitTargets(Boxes);
+		else Boxes.Add(A->GetComponentsBoundingBox());
+		for (const FBox& Box : Boxes)
+		{
 		if (!Box.IsValid) continue;
 		// Mesafe: nesnenin sınırına (dibine girince de çalışsın)
 		const float Dist = FVector::Dist(Box.GetClosestPointTo(Eye), Eye);
@@ -487,6 +596,7 @@ void ANLPlayerCharacter::UpdateFocus()
 		// Arada duvar var mı?
 		FCollisionQueryParams SightParams(SCENE_QUERY_STAT(NLInteractSight), false, this);
 		SightParams.AddIgnoredActor(A);
+		if (HitDesk && A->IsA<ANLDrawer>()) SightParams.AddIgnoredActor(HitDesk);   // çekmece masanın içinde
 		if (GetWorld()->LineTraceSingleByChannel(Hit, Eye, Center, ECC_Visibility, SightParams)) continue;
 
 		const float Score = Angle / Allowed;
@@ -494,6 +604,7 @@ void ANLPlayerCharacter::UpdateFocus()
 		{
 			BestScore = Score;
 			Best = A;
+		}
 		}
 	}
 	FocusedActor = Best;
@@ -523,7 +634,7 @@ FText ANLPlayerCharacter::GetCurrentInteractPrompt() const
 	switch (Mode)
 	{
 	case ENLPlayerMode::Seated:
-		return FText::FromString(TEXT("[SPACE] Light   [A/D] Camera   [1-8] Select camera   [E] Stand up"));
+		return FText::FromString(TEXT("[CLICK] Camera   [SPACE] Light   [E] Stand up"));
 	case ENLPlayerMode::Repairing:
 		if (const ANLGenerator* Gen = CurrentGenerator.Get()) return Gen->GetInteractPrompt(this);
 		return FText::GetEmpty();
@@ -874,8 +985,10 @@ void ANLPlayerCharacter::EnterRepairMode(ANLGenerator* Generator, UAnimMontage* 
 	GetCharacterMovement()->DisableMovement();
 
 	// Jeneratöre dön
-	const FVector To = Generator->GetActorLocation() - GetActorLocation();
-	if (Controller) Controller->SetControlRotation(FRotator(-15.f, To.Rotation().Yaw, 0.f));
+	const FVector To = Generator->GetRepairLookPoint() - FirstPersonCamera->GetComponentLocation();
+	// Bar jeneratörün panelindeyse tam ona bakar
+	const float LookPitch = Generator->IsRepairPanelInUse() ? FMath::Clamp(To.Rotation().Pitch, -50.f, 30.f) : -15.f;
+	if (Controller) Controller->SetControlRotation(FRotator(LookPitch, To.Rotation().Yaw, 0.f));
 
 	PlayBodyMontage(RepairMontage);
 }
@@ -1501,8 +1614,13 @@ void ANLPlayerCharacter::NLDebugFuseUI()
 	{
 		if (ANLFuseBox* F = Fuse())
 		{
-			const FVector C = F->GetComponentsBoundingBox().GetCenter();
-			SetActorLocation(FVector(C.X, C.Y + 150.f, GetActorLocation().Z), false, nullptr, ETeleportType::TeleportPhysics);
+			// Kutunun önünde (yerel +Y), zemine oturt, kabine bak
+			const FVector C = F->GetActorTransform().TransformPosition(FVector(0.f, 10.f, 34.f));
+			FVector P = F->GetActorTransform().TransformPosition(FVector(-20.f, 150.f, 0.f));
+			FHitResult Hit;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(NLFuseShot), false, this);
+			if (GetWorld()->LineTraceSingleByChannel(Hit, P, P - FVector(0, 0, 400.f), ECC_Visibility, Q)) P.Z = Hit.ImpactPoint.Z + GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 2.f;
+			SetActorLocation(P, false, nullptr, ETeleportType::TeleportPhysics);
 			if (Controller) Controller->SetControlRotation((C - FirstPersonCamera->GetComponentLocation()).Rotation());
 		}
 	});
@@ -2187,14 +2305,14 @@ void ANLPlayerCharacter::NLDebugTour()
 {
 	TArray<FString> Lines;
 	FFileHelper::LoadFileToStringArray(Lines, *(FPaths::ProjectSavedDir() / TEXT("tour.txt")));
-	struct FStop { FVector Loc; FRotator Rot; FString Name; bool bFlash; };
+	struct FStop { FVector Loc; FRotator Rot; FString Name; bool bFlash; bool bLightning; };
 	TArray<FStop> Stops;
 	for (const FString& L : Lines)
 	{
 		TArray<FString> P;
 		L.TrimStartAndEnd().ParseIntoArrayWS(P);
 		if (P.Num() < 5 || P[0].StartsWith(TEXT("#"))) continue;
-		FStop S{ FVector(FCString::Atof(*P[0]), FCString::Atof(*P[1]), FCString::Atof(*P[2])), FRotator(FCString::Atof(*P[3]), FCString::Atof(*P[4]), 0.f), P.Num() > 5 ? P[5] : TEXT("stop"), P.Num() > 6 && P[6] == TEXT("F") };
+		FStop S{ FVector(FCString::Atof(*P[0]), FCString::Atof(*P[1]), FCString::Atof(*P[2])), FRotator(FCString::Atof(*P[3]), FCString::Atof(*P[4]), 0.f), P.Num() > 5 ? P[5] : TEXT("stop"), P.Num() > 6 && P[6].Contains(TEXT("F")), P.Num() > 6 && P[6].Contains(TEXT("L")) };
 		Stops.Add(S);
 	}
 	UE_LOG(LogTemp, Log, TEXT("NLDebugTour: %d stops"), Stops.Num());
@@ -2209,11 +2327,16 @@ void ANLPlayerCharacter::NLDebugTour()
 		TM.SetTimer(H1, FTimerDelegate::CreateWeakLambda(this, [this, S]()
 		{
 			SetActorLocation(S.Loc, false, nullptr, ETeleportType::TeleportPhysics);
-			// 7. sütun F: bu durakta el feneri açık
+			// 7. sütun F: bu durakta el feneri açık, L: tam o anda şimşek çakar
 			if (Flashlight->IsOn() != S.bFlash) Flashlight->Toggle();
 			GetCharacterMovement()->StopMovementImmediately();
 			if (Controller) Controller->SetControlRotation(S.Rot);
 		}), 0.5f + i * 2.5f, false);
+		if (S.bLightning)
+		{
+			FTimerHandle H3;
+			TM.SetTimer(H3, FTimerDelegate::CreateWeakLambda(this, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("NLDebugLightning")); }), 2.23f + i * 2.5f, false);
+		}
 		TM.SetTimer(H2, FTimerDelegate::CreateWeakLambda(this, [this, S]()
 		{
 			UE_LOG(LogTemp, Log, TEXT("NLDebugShots: tour %s"), *S.Name);
@@ -2556,7 +2679,7 @@ void ANLPlayerCharacter::SetCinematicMode(bool bOn)
 void ANLPlayerCharacter::NLDebugIntroShots()
 {
 	FTimerManager& TM = GetWorldTimerManager();
-	const float Times[] = { 2.5f, 4.4f, 8.f, 10.5f, 13.f, 15.5f, 17.f, 19.2f, 20.6f, 21.6f, 23.f, 24.5f, 31.f };
+	const float Times[] = { 2.5f, 5.f, 8.f, 10.5f, 13.f, 15.5f, 17.f, 18.6f, 19.3f, 20.2f, 21.8f, 22.6f, 24.f, 26.f, 30.f, 36.f };
 	for (float T : Times)
 	{
 		FTimerHandle H;
@@ -2570,7 +2693,7 @@ void ANLPlayerCharacter::NLDebugIntroShots()
 	TM.SetTimer(Q, FTimerDelegate::CreateWeakLambda(this, [this]()
 	{
 		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit"));
-	}), 33.f, false);
+	}), 38.f, false);
 }
 
 void ANLPlayerCharacter::NLDebugArtTour()
@@ -2841,4 +2964,600 @@ void ANLPlayerCharacter::RestoreGameInput()
 		PC->bEnableMouseOverEvents = false;
 		UE_LOG(LogTemp, Log, TEXT("NLPlayer: game input mode (cursor hidden)"));
 	}
+}
+
+void ANLPlayerCharacter::NLDebugHandShots()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto Shot = [this](const TCHAR* Name)
+	{
+		UE_LOG(LogTemp, Log, TEXT("NLHandTest: %s"), Name);
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot"));
+	};
+	// Sürekli ileri yürü
+	static FTimerHandle Walk;
+	TM.SetTimer(Walk, FTimerDelegate::CreateWeakLambda(this, [this]() { AddMovementInput(GetActorForwardVector(), 1.f); }), 0.016f, true, 1.0f);
+	At(0.5f, [this]() { if (Controller) Controller->SetControlRotation(FRotator(-10.f, GetActorRotation().Yaw, 0.f)); if (!Flashlight->IsOn()) Flashlight->Toggle(); });
+	const FVector Side(45.f, 150.f, 40.f);
+	At(2.0f, [this, Side, Shot]() { DebugThirdPerson(true, Side); Shot(TEXT("walk side A")); });
+	At(2.27f, [this, Side, Shot]() { DebugThirdPerson(true, Side); Shot(TEXT("walk side B")); });
+	At(2.55f, [this, Side, Shot]() { DebugThirdPerson(true, Side); Shot(TEXT("walk side C")); });
+	At(2.9f, [this, Shot]() { DebugThirdPerson(true, FVector(70.f, 40.f, 20.f)); Shot(TEXT("walk front")); });
+	At(3.3f, [this, Shot]() { DebugThirdPerson(false); Shot(TEXT("first person on")); });
+	At(3.55f, [this, Shot]() { Shot(TEXT("first person on 2")); });
+	At(3.8f, [this, Shot]() { Shot(TEXT("first person on 3")); });
+	At(4.0f, [this]() { Flashlight->Toggle(); });
+	At(5.0f, [this, Shot]() { Shot(TEXT("first person off")); });
+	At(5.6f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugGuideShots()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	TArray<FVector> Lamps;
+	for (TActorIterator<ANLGuideLanterns> It(GetWorld()); It; ++It)
+	{
+		TInlineComponentArray<UPointLightComponent*> Lights(*It);
+		for (UPointLightComponent* L : Lights) Lamps.Add(L->GetComponentLocation());
+	}
+	UE_LOG(LogTemp, Log, TEXT("NLGuideShots: %d lamps"), Lamps.Num());
+	if (Lamps.Num() < 2) return;
+	auto Ground = [this](FVector P)
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(NLGuideShot), false, this);
+		if (GetWorld()->LineTraceSingleByChannel(Hit, P + FVector(0, 0, 1000.f), P - FVector(0, 0, 2000.f), ECC_Visibility, Q)) P.Z = Hit.ImpactPoint.Z;
+		return P;
+	};
+	auto View = [this](const FVector& Loc, const FVector& Look, const FString& Name)
+	{
+		APlayerController* PC = Cast<APlayerController>(GetController());
+		if (!PC) return;
+		if (!DebugCamera) DebugCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+		DebugCamera->SetActorLocationAndRotation(Loc, (Look - Loc).Rotation());
+		PC->SetViewTarget(DebugCamera);
+		UE_LOG(LogTemp, Log, TEXT("NLGuideShots: %s"), *Name);
+	};
+	auto Shot = [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot")); };
+	if (Flashlight->IsOn()) Flashlight->Toggle();
+	float T = 1.5f;
+	for (int32 i = 1; i < Lamps.Num(); ++i)
+	{
+		// Önceki fenerle bu fenerin arasında, yolun ortasına yakın bir yerden (göz hizası) bu fenere bak
+		const FVector From = Ground(FMath::Lerp(Lamps[i - 1], Lamps[i], 0.35f)) + FVector(0, 0, 165.f);
+		const FVector To = Ground(Lamps[i]) + FVector(0, 0, 120.f);
+		At(T, [View, From, To, i]() { View(From, To, FString::Printf(TEXT("walk toward lamp %d"), i)); });
+		At(T + 0.6f, Shot);
+		T += 1.2f;
+	}
+	FVector C = FVector::ZeroVector;
+	for (const FVector& L : Lamps) C += L;
+	C /= Lamps.Num();
+	At(T, [View, C]() { View(C + FVector(-1800.f, -1800.f, 2600.f), C, TEXT("overview")); });
+	At(T + 0.6f, Shot);
+	// Titreme: aynı fenere yakından birkaç kare
+	const FVector L0 = Lamps[1];
+	const FVector Near = Ground(FMath::Lerp(Lamps[0], Lamps[1], 0.7f)) + FVector(0, 0, 165.f);
+	for (int32 k = 0; k < 6; ++k)
+	{
+		At(T + 1.2f + k * 0.15f, [View, Near, L0, k]() { View(Near, L0, FString::Printf(TEXT("flicker check %d"), k)); });
+		At(T + 1.25f + k * 0.15f, Shot);
+	}
+	At(T + 3.f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugStutter()
+{
+	if (!Flashlight->IsOn()) Flashlight->Toggle();
+	Flashlight->SetStutterInterval(FVector2D(0.6f, 1.2f));
+	ANLLighthouse* LH = nullptr;
+	for (TActorIterator<ANLLighthouse> It(GetWorld()); It; ++It) { LH = *It; LH->SetStutterInterval(FVector2D(0.6f, 1.2f)); break; }
+	static int32 N = 0;
+	N = 0;
+	static FTimerHandle H;
+	GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [this, LH]()
+	{
+		float LHI = -1.f;
+		if (LH) { TInlineComponentArray<USpotLightComponent*> S(LH); if (S.Num()) LHI = S[0]->Intensity; }
+		UE_LOG(LogTemp, Log, TEXT("NLStutter: t=%.2f flashlight=%.0f lighthouse=%.0f"), GetWorld()->GetTimeSeconds(), Flashlight->Intensity, LHI);
+		if (++N > 120) { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); }
+	}), 0.05f, true, 1.f);
+}
+
+extern RENDERCORE_API uint32 GRenderThreadTime;
+extern RENDERCORE_API uint32 GGameThreadTime;
+
+void ANLPlayerCharacter::NLDebugPerf()
+{
+	struct FStop { const TCHAR* Name; float X, Y, Pitch, Yaw, Z = 0.f; };
+	static const FStop MainStops[] = {
+		{ TEXT("dock"),              500.f, 4200.f, 0.f, -100.f, 290.f },
+		{ TEXT("path to house"),     100.f, 1700.f, -3.f, -75.f },
+		{ TEXT("forest"),           -700.f, -1500.f, 0.f, 0.f },
+		{ TEXT("house yard"),        700.f, 1100.f, 0.f, -90.f },
+		{ TEXT("inside house"),     1100.f, -500.f, -5.f, 170.f, 1520.f },
+	};
+	static const FStop AdaStops[] = {
+		{ TEXT("dock"),            -2850.f, 2950.f, 0.f, -60.f },
+		{ TEXT("path to lighthouse"), -1500.f, 2000.f, 2.f, -40.f },
+		{ TEXT("forest"),           1582.f, -2500.f, 2.f, -90.f },
+		{ TEXT("lighthouse yard"),    54.f, -500.f, 6.f, -60.f },
+		{ TEXT("inside cabin"),    -2819.f, 3195.f, 4.f, -127.f },
+	};
+	const FStop* Stops = GetWorld()->GetMapName().Contains(TEXT("MainLevel")) ? MainStops : AdaStops;
+	if (!Flashlight->IsOn()) Flashlight->Toggle();
+	FTimerManager& TM = GetWorldTimerManager();
+	const float Step = 6.f;
+	for (int32 i = 0; i < UE_ARRAY_COUNT(AdaStops); ++i)
+	{
+		const FStop S = Stops[i];
+		const float T0 = 2.f + i * Step;
+		FTimerHandle H1, H2, H3;
+		TM.SetTimer(H1, FTimerDelegate::CreateWeakLambda(this, [this, S]()
+		{
+			FHitResult Hit;
+			FCollisionQueryParams Q(SCENE_QUERY_STAT(NLPerf), false, this);
+			float Z = GetActorLocation().Z;
+			if (GetWorld()->LineTraceSingleByChannel(Hit, FVector(S.X, S.Y, 5000.f), FVector(S.X, S.Y, -2000.f), ECC_Visibility, Q)) Z = Hit.ImpactPoint.Z + 100.f;
+			if (S.Z > 0.f) Z = S.Z;
+			SetActorLocation(FVector(S.X, S.Y, Z), false, nullptr, ETeleportType::TeleportPhysics);
+			if (Controller) Controller->SetControlRotation(FRotator(S.Pitch, S.Yaw, 0.f));
+		}), T0, false);
+		// 2.5 sn otursun, sonra 2 sn boyunca ölç
+		TM.SetTimer(H2, FTimerDelegate::CreateWeakLambda(this, [this, S]()
+		{
+			struct FAcc { double Frame = 0, Game = 0, Draw = 0, Gpu = 0, Worst = 0; int32 N = 0; double Start = 0; };
+			TSharedRef<FAcc> A = MakeShared<FAcc>();
+			A->Start = FPlatformTime::Seconds();
+			const FString Name = S.Name;
+			FTSTicker::GetCoreTicker().AddTicker(FTickerDelegate::CreateLambda([A, Name](float Dt)
+			{
+				A->Frame += Dt * 1000.0;
+				A->Worst = FMath::Max(A->Worst, Dt * 1000.0);
+				A->Game += FPlatformTime::ToMilliseconds(GGameThreadTime);
+				A->Draw += FPlatformTime::ToMilliseconds(GRenderThreadTime);
+				A->Gpu += FPlatformTime::ToMilliseconds(RHIGetGPUFrameCycles());
+				A->N++;
+				if (FPlatformTime::Seconds() - A->Start < 2.0) return true;
+				UE_LOG(LogTemp, Log, TEXT("NLPerf: %-20s frame %.1f ms (%.0f fps) | game %.1f | draw %.1f | gpu %.1f | worst %.1f"),
+					*Name, A->Frame / A->N, 1000.0 / (A->Frame / A->N), A->Game / A->N, A->Draw / A->N, A->Gpu / A->N, A->Worst);
+				return false;
+			}));
+		}), T0 + 2.5f, false);
+		if (i == 3)
+		{
+			FTimerHandle H4;
+			TM.SetTimer(H4, FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("stat dumpframe -ms=0.25 -root=GameThread"));
+			}), T0 + 4.5f, false);
+		}
+		if (i == 2 || i == 4)
+		{
+			TM.SetTimer(H3, FTimerDelegate::CreateWeakLambda(this, [this]()
+			{
+				if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("ProfileGPU"));
+			}), T0 + 5.f, false);
+		}
+	}
+	FTimerHandle HQ;
+	TM.SetTimer(HQ, FTimerDelegate::CreateWeakLambda(this, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); }), 2.f + UE_ARRAY_COUNT(AdaStops) * Step + 1.f, false);
+}
+
+void ANLPlayerCharacter::NLDebugGenShots()
+{
+	ANLGenerator* G = nullptr;
+	for (TActorIterator<ANLGenerator> It(GetWorld()); It; ++It) { G = *It; break; }
+	if (!G) return;
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto View = [this, G](const FVector& LocalCam, const FVector& LocalLook)
+	{
+		APlayerController* PC = Cast<APlayerController>(GetController());
+		if (!PC) return;
+		if (!DebugCamera) DebugCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+		const FVector Cam = G->GetActorTransform().TransformPosition(LocalCam);
+		const FVector Look = G->GetActorTransform().TransformPosition(LocalLook);
+		DebugCamera->SetActorLocationAndRotation(Cam, (Look - Cam).Rotation());
+		PC->SetViewTarget(DebugCamera);
+		// Oyuncu kameranın yanında, fener açık ve jeneratöre doğru (ışık sahneyi aydınlatsın)
+		SetActorLocation(Cam + FVector(0, 0, -60.f), false, nullptr, ETeleportType::TeleportPhysics);
+		if (Controller) Controller->SetControlRotation((Look - Cam).Rotation());
+	};
+	auto Shot = [this](const TCHAR* Name) { UE_LOG(LogTemp, Log, TEXT("NLGenShots: %s"), Name); if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot")); };
+	At(0.5f, [this]() { if (!Flashlight->IsOn()) Flashlight->Toggle(); });
+	// Sadece bu test karesi için: modeli görmek adına geçici dolgu ışığı
+	At(0.9f, [this, G]() { UPointLightComponent* Fill = NewObject<UPointLightComponent>(G); Fill->SetupAttachment(G->GetRootComponent()); Fill->RegisterComponent(); Fill->SetRelativeLocation(FVector(250.f, -420.f, 320.f)); Fill->SetIntensityUnits(ELightUnits::Candelas); Fill->SetIntensity(60.f); Fill->SetAttenuationRadius(1400.f); Fill->SetCastShadows(false); Fill->ComponentTags.Add(TEXT("NLDebugFill")); });
+	At(1.0f, [View]() { View(FVector(380.f, -520.f, 190.f), FVector(0.f, 0.f, 110.f)); });
+	At(2.35f, [G]() { TInlineComponentArray<UPointLightComponent*> Ls(G); for (UPointLightComponent* L : Ls) if (L->ComponentHasTag(TEXT("NLDebugFill"))) L->DestroyComponent(); });
+	At(2.2f, [Shot]() { Shot(TEXT("generator 3/4 view")); });
+	At(2.5f, [View]() { View(FVector(-60.f, -330.f, 170.f), FVector(-80.f, -76.f, 125.f)); });
+	At(3.7f, [Shot]() { Shot(TEXT("control door + fuel inlet")); });
+	At(3.9f, [G]() { G->BreakDown(); });
+	At(4.6f, [Shot]() { Shot(TEXT("broken: red lamp")); });
+	At(4.85f, [Shot]() { Shot(TEXT("broken: red lamp (blink)")); });
+	At(5.2f, [View]() { View(FVector(560.f, 120.f, 200.f), FVector(150.f, 0.f, 110.f)); });
+	At(6.4f, [Shot]() { Shot(TEXT("radiator end")); });
+	At(7.0f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugClimb()
+{
+	ANLLighthouse* LH = nullptr;
+	for (TActorIterator<ANLLighthouse> It(GetWorld()); It; ++It) { LH = *It; break; }
+	if (!LH) return;
+	const FTransform X = LH->GetActorTransform();
+	const float HH = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+	const float Sz = 1.f;   // aktörün kendi ölçeği; kule ölçeği yerel Z'de
+	// Merdiven başı: zemin katında, ilk basamağın önü
+	// Kulenin dış kapısının önünden başla (kapı 300 derecede, evin girişinden ayrı)
+	const float A0 = FMath::DegreesToRadians(300.f);
+	FVector Start = X.TransformPosition(FVector(FMath::Cos(A0) * 400.f, FMath::Sin(A0) * 400.f, 0.f));
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NLClimb), false, this);
+	if (GetWorld()->LineTraceSingleByChannel(Hit, Start + FVector(0, 0, 200.f), Start - FVector(0, 0, 300.f), ECC_Visibility, Q)) Start.Z = Hit.ImpactPoint.Z;
+	SetActorLocation(Start + FVector(0, 0, HH + 2.f), false, nullptr, ETeleportType::TeleportPhysics);
+	// Kapıları aç (kule kapısı kapalı başlar)
+	for (TActorIterator<ANLSwingDoor> It(GetWorld()); It; ++It) It->SetOpen(true, true);
+	if (!Flashlight->IsOn()) Flashlight->Toggle();
+	UE_LOG(LogTemp, Log, TEXT("NLClimb: start at z %.0f (lighthouse z %.0f), capsule r %.0f hh %.0f"), GetActorLocation().Z, X.GetLocation().Z, GetCapsuleComponent()->GetScaledCapsuleRadius(), HH);
+
+	struct FState { float T = 0.f; float LastZ = 0.f; float StuckT = 0.f; int32 Phase = -1; int32 Shots = 0; };
+	TSharedRef<FState> S = MakeShared<FState>();
+	S->LastZ = GetActorLocation().Z;
+	static FTimerHandle H;
+	GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [this, X, S, HH]()
+	{
+		const float Dt = 0.02f;
+		S->T += Dt;
+		const FVector L = X.InverseTransformPosition(GetActorLocation());
+		const float A = FMath::Atan2(L.Y, L.X);
+		const float R = FVector2D(L.X, L.Y).Size();
+		auto Shot = [this, S](const TCHAR* Name) { UE_LOG(LogTemp, Log, TEXT("NLClimb: shot %s"), Name); if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot")); };
+		if (S->Phase == -1)
+		{
+			// Kapıdan içeri yürü
+			const float DA = FMath::DegreesToRadians(300.f);
+			const FVector Goal(FMath::Cos(DA) * 120.f, FMath::Sin(DA) * 120.f, L.Z);
+			const FVector D = (Goal - L).GetSafeNormal2D();
+			AddMovementInput(X.TransformVectorNoScale(D), 1.f);
+			if (Controller) Controller->SetControlRotation(FRotator(-5.f, X.TransformVectorNoScale(D).Rotation().Yaw, 0.f));
+			if (S->Shots == 0 && S->T > 0.3f) { S->Shots = -1; Shot(TEXT("tower door from outside")); }
+			if (R < 150.f) { UE_LOG(LogTemp, Log, TEXT("NLClimb: entered the tower through its own door at t=%.1f s"), S->T); S->Phase = 0; S->T = 0.f; S->Shots = 0; S->LastZ = GetActorLocation().Z; }
+			else if (S->T > 12.f) { UE_LOG(LogTemp, Warning, TEXT("NLClimb: could not enter the tower (r %.0f)"), R); Shot(TEXT("stuck at door")); S->Phase = 9; S->T = 0.f; }
+		}
+		else if (S->Phase == 0)
+		{
+			// Merdiveni saat yönünün tersine tırman (yarıçap ~105)
+			const FVector Tan(-FMath::Sin(A), FMath::Cos(A), 0.f);
+			const FVector Rad(FMath::Cos(A), FMath::Sin(A), 0.f);
+			const FVector Dir = (Tan + Rad * FMath::Clamp((92.f - R) * 0.02f, -0.5f, 0.5f)).GetSafeNormal();
+			const FVector W = X.TransformVectorNoScale(Dir);
+			AddMovementInput(W, 1.f);
+			if (Controller) Controller->SetControlRotation(FRotator(18.f, W.Rotation().Yaw, 0.f));
+			if (FMath::Fmod(S->T, 1.f) < Dt) UE_LOG(LogTemp, Log, TEXT("NLClimb: t=%.0f z=%.0f (local %.0f) angle=%.0f r=%.0f"), S->T, GetActorLocation().Z, L.Z, FMath::RadiansToDegrees(A), R);
+			if (S->Shots == 0 && L.Z > 450.f) { S->Shots = 1; Shot(TEXT("on the stairs")); }
+			// Takıldı mı
+			if (GetActorLocation().Z > S->LastZ + 5.f) { S->LastZ = GetActorLocation().Z; S->StuckT = 0.f; }
+			else S->StuckT += Dt;
+			if (L.Z > 1000.f + HH)
+			{
+				UE_LOG(LogTemp, Log, TEXT("NLClimb: reached the lantern room at t=%.1f s (local z %.0f)"), S->T, L.Z);
+				S->Phase = 1; S->T = 0.f;
+			}
+			else if (S->StuckT > 4.f || S->T > 90.f)
+			{
+				UE_LOG(LogTemp, Warning, TEXT("NLClimb: STUCK at local z %.0f angle %.0f r %.0f"), L.Z, FMath::RadiansToDegrees(A), R);
+				Shot(TEXT("stuck"));
+				S->Phase = 9; S->T = 0.f;
+			}
+		}
+		else if (S->Phase == 1)
+		{
+			// Merdiven boşluğundan çık: zemindeki açık tarafa (330 derece) yürü, lense bak
+			const FVector Goal(FMath::Cos(FMath::DegreesToRadians(320.f)) * 88.f, FMath::Sin(FMath::DegreesToRadians(320.f)) * 88.f, L.Z);
+			const FVector D = (Goal - L).GetSafeNormal2D();
+			if ((Goal - L).Size2D() > 15.f && S->T < 4.f) AddMovementInput(X.TransformVectorNoScale(D), 1.f);
+			const FVector LensW = X.TransformPosition(FVector(0, 0, L.Z + 60.f));
+			if (Controller) Controller->SetControlRotation((LensW - FirstPersonCamera->GetComponentLocation()).Rotation());
+			if (S->T > 4.5f) { Shot(TEXT("lantern room, next to the lens")); S->Phase = 2; S->T = 0.f; }
+		}
+		else if (S->Phase == 2)
+		{
+			// Kapıdan (+X) balkona çık, sonra balkonda yürü
+			const FVector Goal = S->T < 2.5f ? FVector(105.f, 0.f, L.Z) : (S->T < 4.5f ? FVector(212.f, 0.f, L.Z) : FVector(FMath::Cos(0.9f) * 212.f, FMath::Sin(0.9f) * 212.f, L.Z));
+			const FVector D = (Goal - L).GetSafeNormal2D();
+			if ((Goal - L).Size2D() > 12.f) AddMovementInput(X.TransformVectorNoScale(D), 1.f);
+			if (Controller) Controller->SetControlRotation(FRotator(-6.f, X.TransformVectorNoScale(D).Rotation().Yaw, 0.f));
+			if (S->T > 7.f)
+			{
+				UE_LOG(LogTemp, Log, TEXT("NLClimb: on the gallery at local (%.0f, %.0f, %.0f) r=%.0f"), L.X, L.Y, L.Z, R);
+				Shot(TEXT("gallery"));
+				S->Phase = 3; S->T = 0.f;
+			}
+		}
+		else if (S->Phase == 3)
+		{
+			// Balkondan fener odasına geri bak
+			const FVector LensW = X.TransformPosition(FVector(0, 0, L.Z + 40.f));
+			if (Controller) Controller->SetControlRotation((LensW - FirstPersonCamera->GetComponentLocation()).Rotation());
+			if (S->T > 1.f) { Shot(TEXT("gallery, looking at the lantern")); S->Phase = 9; S->T = 0.f; }
+		}
+		else if (S->T > 1.5f)
+		{
+			if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit"));
+		}
+	}), 0.02f, true, 1.0f);
+}
+
+void ANLPlayerCharacter::NLDebugLHViews()
+{
+	ANLLighthouse* LH = nullptr;
+	for (TActorIterator<ANLLighthouse> It(GetWorld()); It; ++It) { LH = *It; break; }
+	if (!LH) return;
+	const FTransform X = LH->GetActorTransform();
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto View = [this, X](const FVector& LocalCam, const FVector& LocalLook, const FString& Name)
+	{
+		APlayerController* PC = Cast<APlayerController>(GetController());
+		if (!PC) return;
+		if (!DebugCamera) DebugCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+		FVector Cam = X.TransformPosition(LocalCam);
+		// Kamerayı zeminin 170 cm üstüne oturt
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(NLLHView), false, this);
+		if (LocalCam.Z < 0.f && GetWorld()->LineTraceSingleByChannel(Hit, Cam + FVector(0, 0, 3000.f), Cam - FVector(0, 0, 3000.f), ECC_Visibility, Q)) Cam.Z = Hit.ImpactPoint.Z + 170.f;
+		const FVector Look = X.TransformPosition(LocalLook);
+		DebugCamera->SetActorLocationAndRotation(Cam, (Look - Cam).Rotation());
+		PC->SetViewTarget(DebugCamera);
+		// Fener ışığı sahneyi aydınlatsın diye oyuncu kameranın yanında
+		SetActorLocation(Cam + FVector(0, 0, -60.f), false, nullptr, ETeleportType::TeleportPhysics);
+		if (Controller) Controller->SetControlRotation((Look - Cam).Rotation());
+		UE_LOG(LogTemp, Log, TEXT("NLLHViews: %s"), *Name);
+	};
+	auto Shot = [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot")); };
+	At(0.5f, [this]() { if (!Flashlight->IsOn()) Flashlight->Toggle(); });
+	float T = 1.2f;
+	for (int32 k = 0; k < 8; ++k)
+	{
+		const float A = FMath::DegreesToRadians(k * 45.f + 20.f);
+		const FVector Cam(400.f + FMath::Cos(A) * 1000.f, FMath::Sin(A) * 1000.f, -1.f);
+		At(T, [View, Cam, k]() { View(Cam, FVector(380.f, 0.f, 120.f), FString::Printf(TEXT("around %d"), k)); });
+		At(T + 0.8f, Shot);
+		T += 1.3f;
+	}
+	// Kapılar: kapalı ve açık
+	At(T, [View]() { View(FVector(670.f, -560.f, -1.f), FVector(670.f, -235.f, 160.f), TEXT("house door closed")); });
+	At(T + 0.8f, Shot);
+	At(T + 1.0f, [this]() { for (TActorIterator<ANLSwingDoor> It(GetWorld()); It; ++It) It->Interact(this); });
+	At(T + 2.0f, Shot);
+	T += 2.4f;
+	At(T, [View]() { View(FVector(700.f, 120.f, 210.f), FVector(300.f, -60.f, 80.f), TEXT("house inside")); });
+	At(T + 0.8f, Shot);
+	At(T + 1.3f, [View]() { View(FVector(-60.f, 60.f, 200.f), FVector(150.f, -150.f, 20.f), TEXT("tower inside floor")); });
+	At(T + 2.1f, Shot);
+	At(T + 3.f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugCamUI()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto PCOf = [this]() { return Cast<APlayerController>(GetController()); };
+	auto Mouse = [PCOf](EInputEvent Ev)
+	{
+		APlayerController* PC = PCOf();
+		if (!PC || !GEngine || !GEngine->GameViewport) return;
+		FInputKeyEventArgs Args(GEngine->GameViewport->Viewport, IPlatformInputDeviceMapper::Get().GetDefaultInputDevice(), EKeys::LeftMouseButton, Ev, FPlatformTime::Cycles64());
+		PC->InputKey(Args);
+	};
+	// Ekran noktası: (sağdan/soldan, alttan) arayüz birimi; HUD varsayılanlarıyla aynı yerleşim
+	auto MoveTo = [this, PCOf](float FromRight, float FromBottom)
+	{
+		APlayerController* PC = PCOf();
+		if (!PC) return;
+		int32 VW = 0, VH = 0;
+		PC->GetViewportSize(VW, VH);
+		const float S = UWidgetLayoutLibrary::GetViewportScale(this);
+		PC->SetMouseLocation(int32(VW - FromRight * S), int32(VH - FromBottom * S));
+	};
+	auto Shot = [this](const TCHAR* Name)
+	{
+		ANLSecurityDesk* D = CurrentDesk.Get();
+		ANLSecurityCamera* C = D ? D->GetActiveCamera() : nullptr;
+		UE_LOG(LogTemp, Log, TEXT("NLTest %s: cam=%d yaw=%.1f"), Name, D ? D->GetActiveIndex() : -1, C ? C->GetPanYaw() : 0.f);
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot showui"));
+	};
+
+	At(1.2f, [this]()
+	{
+		for (TActorIterator<ANLSecurityDesk> It(GetWorld()); It; ++It)
+		{
+			const FTransform Seat = It->GetSeatTransform();
+			SetActorLocation(Seat.GetLocation() - Seat.GetRotation().GetForwardVector() * 60.f + FVector(0, 0, 20.f), false, nullptr, ETeleportType::TeleportPhysics);
+			SitAtDesk(*It);
+			break;
+		}
+	});
+	At(5.0f, [Shot]() { Shot(TEXT("91 camera screen")); });
+	// Harita: CAM03 kutusuna tıkla (harita 350x590 * 0.78, sağ alttan 200/80 içeride; CAM03 merkezi 245,46)
+	const float MapW = 350.f * 0.78f, MapH = 590.f * 0.78f;
+	At(5.6f, [MoveTo, MapW, MapH]() { MoveTo(200.f + MapW - 245.f * 0.78f, 80.f + MapH - 46.f * 0.78f); });
+	At(6.0f, [Mouse]() { Mouse(IE_Pressed); });
+	At(6.1f, [Mouse]() { Mouse(IE_Released); });
+	At(7.0f, [Shot]() { Shot(TEXT("92 clicked CAM03")); });
+	// Sağ ok: üstünde dur (tıklama yok)
+	At(7.4f, [this, MoveTo]()
+	{
+		int32 VW = 0, VH = 0;
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->GetViewportSize(VW, VH);
+		MoveTo(30.f + 30.f, VH * 0.5f / UWidgetLayoutLibrary::GetViewportScale(this));
+	});
+	At(8.4f, [Shot]() { Shot(TEXT("93 hovering right arrow")); });
+	At(10.4f, [Shot]() { Shot(TEXT("94 right arrow held 3s (at limit)")); });
+	At(10.6f, [this, MoveTo]()
+	{
+		int32 VW = 0, VH = 0;
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->GetViewportSize(VW, VH);
+		const float S = UWidgetLayoutLibrary::GetViewportScale(this);
+		MoveTo(VW / S - 30.f - 30.f, VH * 0.5f / S);
+	});
+	At(12.6f, [Shot]() { Shot(TEXT("95 hovering left arrow 2s")); });
+	At(13.0f, [MoveTo]() { MoveTo(800.f, 500.f); });
+	At(13.5f, [Shot]() { Shot(TEXT("96 mouse away")); });
+	At(14.0f, [this]() { OnSpace(); });
+	At(14.35f, [this, Shot]() { ANLSecurityDesk* D = CurrentDesk.Get(); ANLSecurityCamera* C = D ? D->GetActiveCamera() : nullptr; UE_LOG(LogTemp, Log, TEXT("NLTest 97 light: %s"), C ? *C->GetName() : TEXT("-")); Shot(TEXT("97 camera light")); });
+	At(14.5f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugLurker()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto Lurker = [this]() -> ANLLurker* { for (TActorIterator<ANLLurker> It(GetWorld()); It; ++It) return *It; return nullptr; };
+	auto Shot = [this, Lurker](const TCHAR* Name)
+	{
+		ANLLurker* L = Lurker();
+		ANLSecurityDesk* D = CurrentDesk.Get();
+		ANLSecurityCamera* C = D ? D->GetActiveCamera() : nullptr;
+		UE_LOG(LogTemp, Log, TEXT("NLTest %s: state=%d hits=%d lurkerCam=%d activeCam=%d yaw=%.1f interf=%.2f burn=%.2f"), Name,
+			L ? int32(L->GetState()) : -1, L ? L->GetHits() : -1, L ? L->GetCameraIndex() : -1, D ? D->GetActiveIndex() : -1,
+			C ? C->GetPanYaw() : 0.f, C ? C->GetInterference() : 0.f, C ? C->GetBurnProgress() : 0.f);
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot showui"));
+	};
+
+	At(1.2f, [this]()
+	{
+		for (TActorIterator<ANLSecurityDesk> It(GetWorld()); It; ++It)
+		{
+			const FTransform Seat = It->GetSeatTransform();
+			SetActorLocation(Seat.GetLocation() - Seat.GetRotation().GetForwardVector() * 60.f + FVector(0, 0, 20.f), false, nullptr, ETeleportType::TeleportPhysics);
+			SitAtDesk(*It);
+			break;
+		}
+	});
+	// 1) Aktif kamerada köşede belirir: görüş kenarında hafif parazit
+	At(5.0f, [Lurker]() { if (ANLLurker* L = Lurker()) L->AppearNow(0); });
+	At(5.6f, [Shot]() { Shot(TEXT("101 lurker at the corner (edge static)")); });
+
+	// 2) Kamera her seferinde gözüne çevrilir (gerekirse onun kamerasına geçilir), yavaşça
+	static FTimerHandle AimLoop;
+	static int32 LastHits = 0;
+	static float SlowUntil = 0.f;
+	LastHits = 0;
+	At(6.2f, [this, &TM, Lurker, Shot]()
+	{
+		GetWorldTimerManager().SetTimer(AimLoop, FTimerDelegate::CreateWeakLambda(this, [this, Lurker, Shot]()
+		{
+			ANLLurker* L = Lurker();
+			ANLSecurityDesk* D = CurrentDesk.Get();
+			if (!L || !D) return;
+			if (L->GetHits() != LastHits)
+			{
+				LastHits = L->GetHits();
+				Shot(*FString::Printf(TEXT("10%d eye burned"), 1 + LastHits));
+			}
+			if (L->GetState() != ENLLurkerState::Present) return;
+			if (D->GetActiveIndex() != L->GetCameraIndex()) { D->SwitchToCamera(L->GetCameraIndex()); return; }
+			ANLSecurityCamera* C = D->GetActiveCamera();
+			if (!C) return;
+			const FTransform V = C->GetViewTransform();
+			const float DYaw = FRotator::NormalizeAxis((L->GetEyeLocation() - V.GetLocation()).Rotation().Yaw - V.Rotator().Yaw);
+			if (FMath::Abs(DYaw) > 0.3f) D->PanActiveCamera(FMath::Sign(DYaw), FMath::Min(0.05f, FMath::Abs(DYaw) / 30.f));
+		}), 0.05f, true);
+	});
+	At(6.9f, [Shot]() { Shot(TEXT("102 turning toward it (more static)")); });
+
+	// 3) Tekrar belirir; süresi dolunca saldırır
+	At(17.0f, [this]() { GetWorldTimerManager().ClearTimer(AimLoop); });
+	At(17.2f, [Lurker]() { if (ANLLurker* L = Lurker()) { L->AppearNow(1); L->DebugSetTimeLeft(2.5f); } });
+	At(18.0f, [Shot]() { Shot(TEXT("106 appeared again, not chased away")); });
+	At(19.9f, [Shot]() { Shot(TEXT("107 attack")); });
+	At(20.4f, [Shot]() { Shot(TEXT("108 attack 2")); });
+	At(23.0f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugWallSwitch()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	auto Switch = [this]() -> ANLWallSwitch* { for (TActorIterator<ANLWallSwitch> It(GetWorld()); It; ++It) return *It; return nullptr; };
+	// Oyuncuyu bir noktaya koyup bir yere baktır
+	auto View = [this](const FVector& Eye, const FVector& Target)
+	{
+		const float EyeZ = FirstPersonCamera->GetComponentLocation().Z - GetActorLocation().Z;
+		SetActorLocation(Eye - FVector(0, 0, EyeZ), false, nullptr, ETeleportType::TeleportPhysics);
+		// Oyuncu ayakta göz yüksekliğinden aşağı inemez: bakış gerçek kameradan hesaplanır (bir sonraki karede de düzeltilir)
+		if (Controller) Controller->SetControlRotation((Target - FirstPersonCamera->GetComponentLocation()).Rotation());
+		TWeakObjectPtr<ANLPlayerCharacter> Weak(this);
+		FTimerHandle H;
+		GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Weak, Target]() { if (Weak.IsValid() && Weak->Controller) Weak->Controller->SetControlRotation((Target - Weak->FirstPersonCamera->GetComponentLocation()).Rotation()); }), 0.3f, false);
+	};
+	auto Shot = [this, Switch](const TCHAR* Name)
+	{
+		ANLWallSwitch* S = Switch();
+		ANLRepelLamp* L = S && S->GetLamps().Num() > 0 ? S->GetLamps()[0].Get() : nullptr;
+		UE_LOG(LogTemp, Log, TEXT("NLTest %s: phase=%d lampLit=%d"), Name, S ? int32(S->GetPhase()) : -1, L ? int32(L->IsLit()) : -1);
+		UE_LOG(LogTemp, Log, TEXT("NLTest   cam=%s rot=%s switch=%s bounds=%s focus=%s"), *FirstPersonCamera->GetComponentLocation().ToString(), *GetControlRotation().ToString(),
+			S ? *S->GetActorLocation().ToString() : TEXT("-"), S ? *S->GetComponentsBoundingBox().ToString() : TEXT("-"), FocusedActor.IsValid() ? *FocusedActor->GetName() : TEXT("none"));
+		if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("shot showui"));
+	};
+	auto Front = [Switch](float Dist, float Up) { ANLWallSwitch* S = Switch(); return S ? S->GetActorLocation() + S->GetActorForwardVector() * Dist + FVector(0, 0, Up) : FVector::ZeroVector; };
+	auto Outside = [Switch]()
+	{
+		ANLWallSwitch* S = Switch();
+		ANLRepelLamp* L = S && S->GetLamps().Num() > 0 ? S->GetLamps()[0].Get() : nullptr;
+		return L ? L->GetActorLocation() + L->GetActorForwardVector() * 650.f + L->GetActorRightVector() * 250.f + FVector(0, 0, 40.f) : FVector::ZeroVector;
+	};
+
+	// 1) Anahtarın önünde (yakın plan)
+	At(1.0f, [View, Front]() { View(Front(50.f, 30.f), Front(0.f, 0.f)); });
+	At(2.6f, [Shot]() { Shot(TEXT("201 switch idle")); });
+	// 2) E ile bas: el uzanır, tuş aşağıda kalır
+	At(3.0f, [this]() { OnInteract(); });
+	At(3.6f, [Shot]() { Shot(TEXT("202 pressed (rocker held down)")); });
+	// 3) Dışarıdan lambaya bak: yanıyor
+	At(4.2f, [this, View, Outside, Switch]()
+	{
+		ANLWallSwitch* S = Switch();
+		ANLRepelLamp* L = S && S->GetLamps().Num() > 0 ? S->GetLamps()[0].Get() : nullptr;
+		if (L) View(Outside(), L->GetActorLocation());
+	});
+	At(4.7f, [Shot]() { Shot(TEXT("203 outside lamp lit")); });
+	At(6.6f, [Shot]() { Shot(TEXT("204 outside lamp off")); });
+	// 4) Tekrar anahtar: tuş geri döndü
+	At(7.0f, [View, Front]() { View(Front(50.f, 30.f), Front(0.f, 0.f)); });
+	At(7.8f, [Shot]() { Shot(TEXT("205 rocker returned")); });
+	At(9.0f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
 }

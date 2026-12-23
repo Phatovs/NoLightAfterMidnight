@@ -105,7 +105,7 @@ protected:
 
 	// Boş bırakılırsa oyun başında otomatik oluşturulur
 	UPROPERTY(EditAnywhere, Category = "NL|Desk") TObjectPtr<UTextureRenderTarget2D> FeedRenderTarget;
-	UPROPERTY(EditAnywhere, Category = "NL|Desk") FIntPoint AutoFeedResolution = FIntPoint(1280, 720);
+	UPROPERTY(EditAnywhere, Category = "NL|Desk") FIntPoint AutoFeedResolution = FIntPoint(960, 540);
 	UPROPERTY(EditAnywhere, Category = "NL|Desk") int32 MonitorMaterialIndex = 0;
 	UPROPERTY(EditAnywhere, Category = "NL|Desk") FName FeedTextureParam = TEXT("FeedTexture");
 	UPROPERTY(EditAnywhere, Category = "NL|Desk") FName PowerParam = TEXT("Power");

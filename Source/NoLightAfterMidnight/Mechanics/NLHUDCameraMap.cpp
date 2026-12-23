@@ -156,7 +156,7 @@ void UNLHUDWidget::TickCameraControls(float InDeltaTime, ANLSecurityDesk* Desk)
 
 	// Fare ve widget'lar viewport piksellerinde karşılaştırılır (PC->SetMouseLocation ile yapılan testlerde de çalışır)
 	float MX = 0.f, MY = 0.f;
-	if (!PC->GetMousePosition(MX, MY)) return;
+	if (!PC->GetMousePosition(MX, MY)) MX = MY = -1.e6f;   // fare pencerenin dışında: kamera adı yine güncellensin
 	const FVector2D Mouse(MX, MY);
 	UObject* WorldCtx = this;
 	auto Under = [&Mouse, WorldCtx](const UWidget* W)

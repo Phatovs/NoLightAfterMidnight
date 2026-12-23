@@ -72,16 +72,18 @@ void ANLSwingDoor::Tick(float DeltaSeconds)
 		Leaf->SetRelativeRotation(FRotator(0.f, OpenAngle * FMath::SmoothStep(0.f, 1.f, Alpha), 0.f));
 	}
 
-	// Oyuncu olmayan karakterler için kendiliğinden aç
+	// Oyuncu olmayan karakterler için kendiliğinden aç; açılan kanat yollarını kapatıp onları sıkıştırmasın
 	NpcCheck -= DeltaSeconds;
-	if (!bOpen && AutoOpenRadius > 0.f && NpcCheck <= 0.f)
+	if (AutoOpenRadius > 0.f && NpcCheck <= 0.f)
 	{
-		NpcCheck = 0.3f;
+		NpcCheck = 0.2f;
 		const FVector C = Leaf->Bounds.Origin;
 		for (TActorIterator<APawn> It(GetWorld()); It; ++It)
 		{
 			if (It->IsA<ANLPlayerCharacter>() || It->IsHidden()) continue;
-			if (FVector::DistSquared(It->GetActorLocation(), C) < FMath::Square(AutoOpenRadius)) { SetOpen(true); break; }
+			if (FVector::DistSquared(It->GetActorLocation(), C) >= FMath::Square(AutoOpenRadius)) continue;
+			if (UPrimitiveComponent* Body = Cast<UPrimitiveComponent>(It->GetRootComponent())) Body->IgnoreActorWhenMoving(this, true);
+			if (!bOpen) SetOpen(true);
 		}
 	}
 }

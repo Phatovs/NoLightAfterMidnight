@@ -79,10 +79,14 @@ void ANLSecurityDesk::BeginPlay()
 	Super::BeginPlay();
 	PowerConsumer->OnPowerStateChanged.AddDynamic(this, &ANLSecurityDesk::HandlePowerChanged);
 
-	if (!FeedRenderTarget)
+	// Atanan hedef ekranla aynı oranda değilse (RT_CameraFeed 256x256 kareydi) görüntü yanlara esner, canavarlar basık ve bulanık çıkar: doğru oranda yenisi kullanılır
+	const UTextureRenderTarget2D* Given = FeedRenderTarget;
+	const float WantAspect = float(AutoFeedResolution.X) / FMath::Max(AutoFeedResolution.Y, 1);
+	if (!Given || Given->SizeY < AutoFeedResolution.Y || FMath::Abs(float(Given->SizeX) / FMath::Max(Given->SizeY, 1) - WantAspect) > 0.05f)
 	{
 		FeedRenderTarget = NewObject<UTextureRenderTarget2D>(this, TEXT("RT_CameraFeed_Auto"));
-		FeedRenderTarget->RenderTargetFormat = ETextureRenderTargetFormat::RTF_RGBA8;
+		FeedRenderTarget->RenderTargetFormat = Given ? Given->RenderTargetFormat.GetValue() : ETextureRenderTargetFormat::RTF_RGBA8;
+		if (Given) FeedRenderTarget->TargetGamma = Given->TargetGamma;
 		FeedRenderTarget->ClearColor = FLinearColor::Black;
 		FeedRenderTarget->InitAutoFormat(AutoFeedResolution.X, AutoFeedResolution.Y);
 		FeedRenderTarget->UpdateResourceImmediate(true);

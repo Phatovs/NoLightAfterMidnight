@@ -24,6 +24,7 @@ ANLMother::ANLMother()
 	NL_DEFAULT_SOUND(ScreamSound, "mother_scream");
 	NL_DEFAULT_SOUND(RunLoopSound, "mother_run_loop");
 	NL_DEFAULT_SOUND(KillSound, "kill");
+	NL_DEFAULT_SOUND(StepSound, "monster_step");
 	NL_DEFAULT_SOUND(ChildScreamSound, "child_scream");
 
 	PrimaryActorTick.bCanEverTick = true;
@@ -31,6 +32,17 @@ ANLMother::ANLMother()
 	static ConstructorHelpers::FObjectFinderOptional<USkeletalMesh> MeshFinder(TEXT("/Game/Characters/Mannequins/Meshes/SKM_Quinn_Simple.SKM_Quinn_Simple"));
 	static ConstructorHelpers::FClassFinder<UAnimInstance> AnimFinder(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/ABP_Unarmed"));
 	static ConstructorHelpers::FObjectFinderOptional<UMaterialInterface> DarkFinder(TEXT("/Game/Characters/Mannequins/Materials/Manny/MI_Manny_02_New.MI_Manny_02_New"));
+
+	static ConstructorHelpers::FObjectFinderOptional<UAnimSequence> IdleFinder(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle"));
+	Locomotion.Idle = IdleFinder.Get();
+	NL_DEFAULT_ANIM(Locomotion.WalkFwd, "AS_NL_Walk_Fwd");
+	NL_DEFAULT_ANIM(Locomotion.RunFwd, "AS_NL_Run_Fwd");
+	Locomotion.WalkStride = 235.f;
+	Locomotion.RunBlendStart = 130.f;
+	Locomotion.RunBlendEnd = 560.f;
+	Locomotion.FullWalkSpeed = 30.f;
+	Locomotion.RunStride = 400.f;
+	FNLJumpscareGrab::AddDefaultAttacks(AttackAnimations);
 
 	// Görünmez sürücü: koşu animasyonu
 	USkeletalMeshComponent* Driver = GetMesh();
@@ -61,7 +73,7 @@ ANLMother::ANLMother()
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	bUseControllerRotationYaw = false;
 	GetCharacterMovement()->bOrientRotationToMovement = true;
-	GetCharacterMovement()->RotationRate = FRotator(0.f, 900.f, 0.f);
+	GetCharacterMovement()->RotationRate = FRotator(0.f, 190.f, 0.f);
 	GetCharacterMovement()->MaxAcceleration = 4000.f;
 
 	// Oyuncuyu itmesin (yakalama mesafeyle olur)
@@ -78,12 +90,17 @@ void ANLMother::BeginPlay()
 	}
 	DefaultMaterials.Reset();
 	for (UMaterialInterface* M : GetMesh()->GetMaterials()) DefaultMaterials.Add(M);
+	Clips = UNLClipAnimInstance::Install(GetMesh(), Locomotion);
 	BodyRig->SetDriver(GetMesh());
 	SetLook(false, HeightScale);
 	FNLBodyPoseInput& In = BodyRig->GetPoseInput();
 	In.bHoldFlashlight = false;
 	In.IdleArmHold = 0.f;   // koşarken kollar serbest
+	In.bAnimatedArms = Clips != nullptr;
+	In.KneeOut = SkirtKneeOut;
 	if (RunLoopSound) RunAudio->SetSound(RunLoopSound);
+	UNLClipAnimInstance::MakeVoicePositional(RunAudio);
+	if (Clips) Clips->SetStepSound(StepSound, 0.9f, 1.12f);
 
 	Vanish();
 }
@@ -105,8 +122,9 @@ void ANLMother::SetLook(bool bChild, float Scale)
 	bAsChild = bChild;
 	// Boy: ayaklar yerinde kalır (bileşenin kökü ayak hizasında)
 	GetMesh()->SetRelativeScale3D(FVector(Scale));
-	// Seçilmiş bir model varsa yalnız anne onunla görünür; çocuk mankende kalır
-	const bool bLook = !bChild && BodyRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Mother);
+	// Seçilmiş bir model varsa anne / kız onunla görünür
+	const UNLCreatureLooks* Looks = GetDefault<UNLCreatureLooks>();
+	const bool bLook = BodyRig->ApplyCreatureLook(bChild ? Looks->Child : Looks->Mother);
 	if (bLook) return;
 	if (BodyRig->HasCreatureLook()) BodyRig->ClearCreatureLook(GetMesh()->GetSkeletalMeshAsset());
 	BodyRig->SetRelativeScale3D(FVector(Scale));
@@ -131,7 +149,7 @@ void ANLMother::Vanish()
 	// Gizlemek yetmez (gölge önbelleği): haritanın altına taşı
 	SetActorLocation(FVector(GetActorLocation().X, GetActorLocation().Y, -20000.f), false, nullptr, ETeleportType::TeleportPhysics);
 	FNLBodyPoseInput& In = BodyRig->GetPoseInput();
-	In.ReachAlphaL = In.ReachAlphaR = In.ElbowsOut = In.ExtraLean = 0.f;
+	In.ReachAlphaL = In.ReachAlphaR = In.ElbowsOut = In.ExtraLean = In.HeavyAlpha = 0.f;
 }
 
 bool ANLMother::FindOutsidePoint(const ANLPlayerCharacter* Player, const FVector& HouseCenter, const FVector& HouseExtent, FVector& Out) const
@@ -209,6 +227,27 @@ void ANLMother::ScareAsChild(ANLPlayerCharacter* InTarget, const FVector& FloorL
 	StartGrab();
 }
 
+void ANLMother::BeginGrab(APlayerController* Victim)
+{
+	Grab.Distance = JumpscareDistance;
+	Grab.Lunge = JumpscareLunge;
+	Grab.CameraShake = JumpscareCameraShake;
+	Grab.Begin(this, GetMesh(), Victim);
+	// Yakalanan saldırılar yetişkin boyuna göre: çocuk kodla verilenleri yapar
+	static const TArray<TObjectPtr<UAnimSequence>> None;
+	Grab.Start(Clips, bAsChild ? None : AttackAnimations, JumpscareDuration);
+}
+
+void ANLMother::DebugGrab(APlayerController* Victim, bool bChild, float ChildScale)
+{
+	Vanish();
+	SetLook(bChild, bChild ? ChildScale : HeightScale);
+	State = EState::Grabbing;
+	StateTime = 0.f;
+	SetActorHiddenInGame(false);
+	BeginGrab(Victim);
+}
+
 void ANLMother::StartGrab()
 {
 	ANLPlayerCharacter* T = Target.Get();
@@ -225,10 +264,7 @@ void ANLMother::StartGrab()
 	if (bAsChild) UGameplayStatics::PlaySound2D(this, ChildScreamSound ? ChildScreamSound.Get() : ScreamSound.Get(), 1.f, ChildScreamSound ? 1.f : 1.35f);
 	else UGameplayStatics::PlaySound2D(this, ScreamSound, 1.f, 1.15f);
 
-	Grab.Distance = JumpscareDistance;
-	Grab.Lunge = JumpscareLunge;
-	Grab.CameraShake = JumpscareCameraShake;
-	Grab.Begin(this, GetMesh(), T ? Cast<APlayerController>(T->GetController()) : nullptr);
+	BeginGrab(T ? Cast<APlayerController>(T->GetController()) : nullptr);
 	UE_LOG(LogNLMother, Log, TEXT("Mother: caught the player"));
 
 	if (ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>())
@@ -259,6 +295,18 @@ void ANLMother::Tick(float DeltaSeconds)
 		return;
 	}
 
+	{
+		// Çığlık boyunca ağzı açık; koşarken bağırıp inler
+		FNLBodyPoseInput& In = BodyRig->GetPoseInput();
+		In.MouthOpen = State == EState::Screaming || FMath::Fmod(StateTime, 2.6f) > 1.5f ? 1.f : 0.f;
+		In.MouthTalk = 0.6f;
+		if (Clips)
+		{
+			GetCharacterMovement()->MaxWalkSpeed = RunSpeed * Clips->GetHeavyPace();
+			In.HeavyPhase = Clips->GetPhase();
+			In.HeavyAlpha = FMath::FInterpTo(In.HeavyAlpha, 1.f, DeltaSeconds, 3.f);
+		}
+	}
 	if (State == EState::Screaming)
 	{
 		if (StateTime < ScreamToRunDelay) return;

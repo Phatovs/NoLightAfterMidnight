@@ -4,6 +4,7 @@
 #include "NLRunner.h"
 #include "NLFuseBox.h"
 #include "NLGenerator.h"
+#include "NLSaboteur.h"
 #include "NLAmbienceDirector.h"
 #include "NLWeatherDirector.h"
 #include "NLIntroDirector.h"
@@ -42,6 +43,9 @@ void ANLGameMode::BeginPlay()
 	{
 		DayLengthSeconds = CmdDayLength;
 	}
+
+	// Sabotajcıyı baştan oluştur: modeli ve dokuları ilk sabotajda değil şimdi yüklensin
+	GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]() { ANLSaboteur::Preload(GetWorld()); }));
 
 	AmbientAudio = UGameplayStatics::SpawnSound2D(this, AmbientLoop);
 

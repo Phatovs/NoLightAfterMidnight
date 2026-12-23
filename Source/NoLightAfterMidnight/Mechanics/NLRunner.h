@@ -3,6 +3,7 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
+#include "NLClipAnimInstance.h"
 #include "NLJumpscareGrab.h"
 #include "NLRunner.generated.h"
 
@@ -45,6 +46,9 @@ public:
 	// Kapı tutulamadı: kapıyı açıp oyuncuyu yakalar (jumpscare)
 	void DoorKill(ANLPlayerCharacter* Target);
 
+	// Kameranın önüne atılıp yakalar (sadece hareket; öldürmez)
+	void BeginGrab(APlayerController* Victim);
+
 	UFUNCTION(BlueprintPure, Category = "NL|Runner") bool IsChasing() const { return bChasing || bPendingChase || bDoorAssault; }
 
 protected:
@@ -62,7 +66,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareLunge = 19.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Jumpscare") float JumpscareCameraShake = 2.5f;
 
-	UPROPERTY(EditAnywhere, Category = "NL|Runner") float ChaseSpeed = 250.f;   // oyuncunun yürüme hızının (280) biraz altında: kaçılabilir
+	UPROPERTY(EditAnywhere, Category = "NL|Runner") float ChaseSpeed = 175.f;   // yavaş ve hantal ama durmaz (oyuncu yürürken 280)
 	// 0 = süresiz: oyuncu bir odaya kapanana (ya da yakalanana) kadar kovalar
 	UPROPERTY(EditAnywhere, Category = "NL|Runner") float ChaseDuration = 0.f;
 	// Tamir hatasında oyuncudan bu aralıkta (cm), tercihen görmediği bir yerde belirir
@@ -71,6 +75,11 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Runner") float RepathInterval = 0.25f;
 	UPROPERTY(EditAnywhere, Category = "NL|Runner") float KillRadius = 80.f;
 
+	// Yürüme / koşma: Content/Animasyonlar/Oyun (AnimBP yapay zekâ yürütürken koşuyu başlatmıyordu, ayakta kayıyordu)
+	UPROPERTY(EditAnywhere, Category = "NL|Animation") FNLLocomotionSet Locomotion;
+	UPROPERTY(Transient) TObjectPtr<UNLClipAnimInstance> Clips;
+	// Yakalarken rastgele biri oynar (üst üste aynısı gelmez). Boşsa kodla verilen 4 saldırı.
+	UPROPERTY(EditAnywhere, Category = "NL|Animation") TArray<TObjectPtr<UAnimSequence>> AttackAnimations;
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimMontage> SpawnMontage;
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimMontage> KillMontage;
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") float FallbackKillDuration = 1.5f;
@@ -79,6 +88,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> ChaseLoopSound;
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> KillSound;
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> RetreatSound;
+	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> StepSound;
 
 	UFUNCTION()
 	void OnKillSphereOverlap(UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp,

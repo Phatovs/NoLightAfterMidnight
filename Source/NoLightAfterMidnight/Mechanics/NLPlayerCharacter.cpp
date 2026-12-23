@@ -78,6 +78,19 @@ ANLPlayerCharacter::ANLPlayerCharacter()
 
 	GetCapsuleComponent()->InitCapsuleSize(40.f, 92.f);
 
+	static ConstructorHelpers::FObjectFinderOptional<UAnimSequence> IdleFinder(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle"));
+	Locomotion.Idle = IdleFinder.Get();
+	NL_DEFAULT_ANIM(Locomotion.WalkFwd, "AS_NL_Walk_Fwd");
+	NL_DEFAULT_ANIM(Locomotion.WalkBwd, "AS_NL_Walk_Bwd");
+	NL_DEFAULT_ANIM(Locomotion.WalkLeft, "AS_NL_Walk_Left");
+	NL_DEFAULT_ANIM(Locomotion.WalkRight, "AS_NL_Walk_Right");
+	NL_DEFAULT_ANIM(Locomotion.RunFwd, "AS_NL_Run_Fwd");
+	NL_DEFAULT_ANIM(Locomotion.RunBwd, "AS_NL_Run_Bwd");
+	NL_DEFAULT_ANIM(Locomotion.RunLeft, "AS_NL_Run_Left");
+	NL_DEFAULT_ANIM(Locomotion.RunRight, "AS_NL_Run_Right");
+	NL_DEFAULT_ANIM(PickupCanAnimation, "AS_NL_Player_PickupCan");
+	NL_DEFAULT_ANIM(DropCanAnimation, "AS_NL_Player_DropCan");
+
 	FirstPersonCamera = CreateDefaultSubobject<UCameraComponent>(TEXT("FirstPersonCamera"));
 	FirstPersonCamera->SetupAttachment(GetCapsuleComponent());
 	FirstPersonCamera->SetRelativeLocation(FVector(0.f, 0.f, 64.f));
@@ -192,6 +205,8 @@ void ANLPlayerCharacter::BeginPlay()
 		BodyRig->SetSkinnedAssetAndUpdate(BodyAsset);
 	}
 	BodyRig->SetRelativeLocationAndRotation(FVector(-BodyBackOffset, 0.f, GetMesh()->GetRelativeLocation().Z), GetMesh()->GetRelativeRotation());
+	// Montaj atanmışsa AnimBP'si gerekir; yoksa yakalanan animasyonlar doğrudan oynar
+	if (!SitMontage && !StandMontage && !DeathMontage) Clips = UNLClipAnimInstance::Install(GetMesh(), Locomotion);
 	BodyRig->SetDriver(GetMesh());
 	BodyRig->SetHeldFlashlight(FlashlightPivot);
 	BodyRig->SetHeldCan(CarryCanPivot);
@@ -750,7 +765,8 @@ void ANLPlayerCharacter::UpdateBody(float DeltaSeconds)
 	{
 		PickupTimer += DeltaSeconds;
 		const float T = FMath::Clamp(PickupTimer / FMath::Max(PickupDuration, 0.1f), 0.f, 1.f);
-		Crouch = FMath::Sin(PI * T);
+		// Yakalanan animasyon gövdeyi kendisi eğer; kod sadece eli bidona götürür
+		Crouch = bPickupClip ? 0.f : FMath::Sin(PI * T);
 		Reach = FMath::Clamp(FMath::Sin(PI * T) * 1.4f, 0.f, 1.f);
 		Grab = bDroppingCan ? (T < 0.5f ? 1.f : 0.f) : (T >= 0.5f ? 1.f : 0.f);
 		// Bırakırken: eğilmenin dibinde bidon yere konur
@@ -771,6 +787,7 @@ void ANLPlayerCharacter::UpdateBody(float DeltaSeconds)
 		{
 			PickupTimer = -1.f;
 			bDroppingCan = false;
+			bPickupClip = false;
 			GetCharacterMovement()->SetMovementMode(MOVE_Walking);
 		}
 	}
@@ -804,7 +821,10 @@ void ANLPlayerCharacter::UpdateBody(float DeltaSeconds)
 			// Bidonu kaldır, eğ ve dök, düzelt, indir
 			Pour = FMath::SmoothStep(0.f, 0.2f, T) * (1.f - FMath::SmoothStep(0.84f, 1.f, T));
 			const float Tilt = FMath::SmoothStep(0.22f, 0.4f, T) * (1.f - FMath::SmoothStep(0.68f, 0.84f, T));
-			PourTransform = FTransform(FRotator(-80.f * Tilt, ActionRotation.Yaw, 0.f), ActionTarget + FVector(0.f, 0.f, 12.f * Tilt));
+			// Bidonun kulpu kolun yettiği yerde kalır (ağız uzaktaysa bidon elden kopuk, havada durmasın)
+			const FVector Shoulder = GetActorLocation() + FVector(0.f, 0.f, 38.f) + ActionRotation.Vector() * 12.f;
+			const FVector Handle = Shoulder + (ActionTarget + FVector(0.f, 0.f, 12.f * Tilt) - Shoulder).GetClampedToMaxSize(50.f);
+			PourTransform = FTransform(FRotator(-80.f * Tilt, ActionRotation.Yaw, 0.f), Handle);
 		}
 		else
 		{
@@ -927,6 +947,9 @@ void ANLPlayerCharacter::UpdateBody(float DeltaSeconds)
 	In.ReachAlphaL = FMath::Max(Reach, HoldReach);
 	In.ReachTargetL = HoldReach > Reach ? (bHoldGripRight ? HoldPalm : HoldGrip) : PickupCanTop;
 	In.bHoldFlashlight = !Flashlight->IsDocked();
+	// Boş sol kol yürürken/koşarken animasyondaki gibi sallanır; bidon taşırken yanda sabit durur
+	In.bAnimatedArms = Clips != nullptr;
+	if (Clips) In.IdleArmHold = FMath::FInterpTo(In.IdleArmHold, bHasFuelCan && PickupTimer < 0.f ? 0.85f : 0.f, DeltaSeconds, 6.f);
 	In.FlashlightAim = FlashAim;
 	In.WorkAlpha = WorkAlpha;
 	In.ReachAlphaR = FMath::Max(ReachR, HoldReach);
@@ -1013,11 +1036,17 @@ void ANLPlayerCharacter::PickupFuelCan(float Amount, const FVector& CanTop)
 
 	// Eğil, sol elle bidonu al, doğrul
 	PickupTimer = 0.f;
+	PlayPickupClip(PickupCanAnimation);
 	PickupCanTop = CanTop;
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
 	const FVector ToCan = CanTop - FirstPersonCamera->GetComponentLocation();
 	PickupLookRotation = FRotator(FMath::Clamp(ToCan.Rotation().Pitch, -70.f, -20.f), ToCan.Rotation().Yaw, 0.f);
+}
+
+void ANLPlayerCharacter::PlayPickupClip(UAnimSequence* Sequence)
+{
+	bPickupClip = Clips && Sequence && Clips->PlayAction(Sequence, Sequence->GetPlayLength() / FMath::Max(PickupDuration, 0.2f), 0.2f, 0.3f) > 0.f;
 }
 
 void ANLPlayerCharacter::SetCanSource(ANLFuelCan* Can)
@@ -1041,6 +1070,7 @@ void ANLPlayerCharacter::DropFuelCan()
 	bDroppingCan = true;
 	bDropDone = false;
 	PickupTimer = 0.f;
+	PlayPickupClip(DropCanAnimation);
 	PickupCanTop = DropSpot + FVector(0.f, 0.f, 50.f);
 	GetCharacterMovement()->StopMovementImmediately();
 	GetCharacterMovement()->DisableMovement();
@@ -1478,6 +1508,162 @@ void ANLPlayerCharacter::NLDebugRunnerRepair()
 	At(13.6f, [this]() { bDebugWalk = false; if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
 }
 
+void ANLPlayerCharacter::NLDebugAnims()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	static float ForceSpeed = 0.f;
+	static FVector2D ForceDir(1.f, 0.f);
+	static FTimerHandle Move;
+	TM.SetTimer(Move, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		if (ForceSpeed <= 0.f) return;
+		GetCharacterMovement()->MaxWalkSpeed = ForceSpeed;
+		AddMovementInput(GetActorForwardVector() * ForceDir.X + GetActorRightVector() * ForceDir.Y, 1.f);
+	}), 0.005f, true);
+	auto Shot = [this](const TCHAR* Name, const FVector& Offset) { if (Offset.IsZero()) DebugThirdPerson(false); else DebugThirdPerson(true, Offset); DebugShot(Name); };
+	const FVector Side(20.f, 230.f, 10.f), Front(230.f, 60.f, 10.f);
+	At(0.5f, []() { ForceSpeed = 280.f; });
+	for (int32 i = 0; i < 3; ++i) At(2.f + 0.25f * i, [Shot, Side]() { Shot(TEXT("walk side"), Side); });
+	At(2.9f, [Shot, Front]() { Shot(TEXT("walk front"), Front); });
+	At(3.3f, [Shot]() { Shot(TEXT("walk first person"), FVector::ZeroVector); });
+	// Geldiği açık alana geri dönüp koşar (duvara dayanmasın)
+	At(3.4f, [this]() { ForceSpeed = 480.f; if (Controller) Controller->SetControlRotation(FRotator(0.f, GetActorRotation().Yaw + 180.f, 0.f)); });
+	for (int32 i = 0; i < 3; ++i) At(4.2f + 0.2f * i, [Shot, Side]() { Shot(TEXT("run side"), Side); });
+	At(4.8f, [Shot, Front]() { Shot(TEXT("run front"), Front); });
+	At(5.0f, [this, Shot]() { if (Controller) Controller->SetControlRotation(FRotator(-35.f, GetActorRotation().Yaw, 0.f)); });
+	At(5.3f, [Shot]() { Shot(TEXT("run first person, looking down"), FVector::ZeroVector); });
+	At(5.4f, []() { ForceSpeed = 0.f; });
+	At(6.8f, [this]() { PickupFuelCan(50.f, GetActorLocation() + GetActorForwardVector() * 55.f - FVector(0.f, 0.f, 42.f)); });
+	for (int32 i = 0; i < 4; ++i) At(7.3f + 0.45f * i, [Shot, Side]() { Shot(TEXT("pickup side"), Side); });
+	At(9.8f, [this]() { bHasFuelCan = false; PickupFuelCan(50.f, GetActorLocation() + GetActorForwardVector() * 55.f - FVector(0.f, 0.f, 42.f)); DebugThirdPerson(false); });
+	for (int32 i = 0; i < 3; ++i) At(10.4f + 0.5f * i, [Shot]() { Shot(TEXT("pickup first person"), FVector::ZeroVector); });
+	At(13.f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugAnimsDrowned()
+{
+	FTimerManager& TM = GetWorldTimerManager();
+	auto At = [this, &TM](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		TM.SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	static TWeakObjectPtr<ANLDrowned> D;
+	for (TActorIterator<ANLDrowned> It(GetWorld()); It; ++It) { D = *It; break; }
+	if (!D.IsValid()) { UE_LOG(LogTemp, Warning, TEXT("NLDebugAnimsDrowned: no drowned in the level")); return; }
+	auto Shot = [this](const TCHAR* Name)
+	{
+		APlayerController* PC = Cast<APlayerController>(GetController());
+		if (!PC || !D.IsValid()) return;
+		if (!DebugCamera) DebugCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+		const FVector L = D->GetActorLocation();
+		const FVector C = L + D->GetActorForwardVector() * 230.f + D->GetActorRightVector() * 130.f + FVector(0.f, 0.f, 25.f);
+		DebugCamera->SetActorLocationAndRotation(C, (L - C).Rotation());
+		PC->SetViewTarget(DebugCamera);
+		DebugShot(Name);
+	};
+	// Yönetici karışmasın: sahne elle yürütülür
+	for (TActorIterator<ANLDrownedDirector> It(GetWorld()); It; ++It) It->SetActorTickEnabled(false);
+	auto Place = [this]() { D->AppearAt(FTransform(FRotator(0.f, GetActorRotation().Yaw + 180.f, 0.f), GetActorLocation() + GetActorForwardVector() * 320.f)); };
+	At(1.0f, Place);
+	At(2.6f, [Shot]() { Shot(TEXT("drowned threat")); });
+	At(4.2f, [Shot]() { Shot(TEXT("drowned threat 2")); });
+	At(4.6f, []() { D->PlayCoverFace(false); });
+	for (int32 i = 0; i < 3; ++i) At(5.1f + 0.5f * i, [Shot]() { Shot(TEXT("drowned cover face")); });
+	At(7.2f, Place);
+	At(7.9f, []() { D->PlayCoverFace(true); });
+	for (int32 i = 0; i < 5; ++i) At(8.4f + 0.55f * i, [Shot]() { Shot(TEXT("drowned flash hit")); });
+	At(12.0f, []() { D->PlayFlee(); });
+	At(12.8f, [Shot]() { Shot(TEXT("drowned flee")); });
+	At(14.0f, [this]() { DebugThirdPerson(false); D->PerformJumpscare(Cast<APlayerController>(GetController())); });
+	for (int32 i = 0; i < 12; ++i) At(14.15f + 0.2f * i, [this]() { DebugShot(TEXT("drowned attack")); });
+	At(17.0f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugFlashTypes()
+{
+	auto At = [this](float Time, TFunction<void()> Fn)
+	{
+		FTimerHandle H;
+		GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Fn]() { Fn(); }), Time, false);
+	};
+	static TWeakObjectPtr<ANLDrowned> D;
+	static FVector Spot, Cam;
+	for (TActorIterator<ANLDrowned> It(GetWorld()); It; ++It) { D = *It; break; }
+	if (!D.IsValid()) return;
+	for (TActorIterator<ANLDrownedDirector> It(GetWorld()); It; ++It) It->SetActorTickEnabled(false);
+	auto Shot = [this](const TCHAR* Name)
+	{
+		APlayerController* PC = Cast<APlayerController>(GetController());
+		if (!PC || !D.IsValid()) return;
+		if (!DebugCamera) DebugCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+		DebugCamera->SetActorLocationAndRotation(Cam, (Spot - Cam).Rotation());
+		PC->SetViewTarget(DebugCamera);
+		DebugShot(Name);
+	};
+	auto Place = [this]()
+	{
+		const FRotator R(0.f, GetActorRotation().Yaw + 180.f, 0.f);
+		D->AppearAt(FTransform(R, GetActorLocation() + GetActorForwardVector() * 320.f));
+		Spot = D->GetActorLocation();
+		Cam = Spot + R.Vector() * 260.f + FVector(0.f, 0.f, 90.f);
+		D->SetLookTarget(Cam);
+	};
+	At(1.f, Place);
+	for (int32 i = 0; i < 6; ++i) At(3.f + i * 1.7f, [Shot]() { Shot(TEXT("look")); });
+	for (int32 i = 0; i < 7; ++i)
+	{
+		const float T = 12.5f + i * 3.f;
+		At(T, Place);
+		At(T + 0.6f, [i]() { D->DebugNextReaction = i; D->PlayCoverFace(true); });
+		for (const float S : { 1.1f, 1.7f, 2.4f }) At(T + S, [Shot]() { Shot(TEXT("reaction")); });
+	}
+	At(34.f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
+}
+
+void ANLPlayerCharacter::NLDebugAnimsSaboteur()
+{
+	if (ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>()) GM->NLDebugGeneratorIn(0.3f);
+	if (APlayerController* PC = Cast<APlayerController>(GetController()))
+	{
+		// Ağaçlar ve karanlık görüşü kapatmasın
+		for (const TCHAR* C : { TEXT("ShowFlag.InstancedFoliage 0"), TEXT("ShowFlag.InstancedStaticMeshes 0"), TEXT("ShowFlag.InstancedGrass 0"), TEXT("ShowFlag.Lighting 0"), TEXT("ShowFlag.Fog 0") }) PC->ConsoleCommand(C);
+	}
+	static FTimerHandle Poll;
+	GetWorldTimerManager().SetTimer(Poll, FTimerDelegate::CreateWeakLambda(this, [this]()
+	{
+		static int32 LastState = 0, Shots = 0;
+		static float Clock = 0.f, NextShot = 0.f;
+		ANLSaboteur* S = nullptr;
+		for (TActorIterator<ANLSaboteur> It(GetWorld()); It; ++It) { S = *It; break; }
+		APlayerController* PC = Cast<APlayerController>(GetController());
+		if (!S || !PC) return;
+		const int32 St = S->GetDebugState();
+		if (St != LastState) { LastState = St; Clock = 0.f; NextShot = 0.8f; Shots = 0; if (St == 0) { PC->ConsoleCommand(TEXT("quit")); return; } }
+		if (St == 0) return;
+		Clock += 0.05f;
+		if (!DebugCamera) DebugCamera = GetWorld()->SpawnActor<ACameraActor>(ACameraActor::StaticClass(), FTransform::Identity);
+		const FVector L = S->GetActorLocation(), F = S->GetActorForwardVector(), R = S->GetActorRightVector();
+		const FVector C = L + R * (St == 2 ? -190.f : 200.f) + F * (St == 2 ? -60.f : 40.f) + FVector(0.f, 0.f, 25.f);
+		DebugCamera->SetActorLocationAndRotation(C, (L + F * 15.f - C).Rotation());
+		PC->SetViewTarget(DebugCamera);
+		if (Clock >= NextShot && Shots < 4)
+		{
+			const TCHAR* Names[] = { TEXT(""), TEXT("saboteur sneaking"), TEXT("saboteur tampering"), TEXT("saboteur fleeing") };
+			DebugShot(Names[St]);
+			++Shots;
+			NextShot = Clock + (St == 2 ? 0.75f : 0.35f);
+		}
+	}), 0.05f, true);
+	FTimerHandle Q;
+	GetWorldTimerManager().SetTimer(Q, FTimerDelegate::CreateWeakLambda(this, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); }), 45.f, false);
+}
+
 void ANLPlayerCharacter::NLDebugShots6()
 {
 	// Şalter hemen atmak istesin -> Sabotajcı gelir. Kamera onu yandan takip eder; her aşamada bir kare.
@@ -1511,7 +1697,7 @@ void ANLPlayerCharacter::NLDebugShots6()
 		PC->SetViewTarget(DebugCamera);
 
 		// 1: yürürken 1.5 sn sonra, 2: kurcalarken 1 sn sonra, 3: kaçarken 0.8 sn sonra
-		const float When = St == 1 ? 1.5f : (St == 2 ? 1.0f : 0.8f);
+		const float When = St == 1 ? 1.5f : (St == 2 ? 3.6f : 1.6f);
 		if (!bEntered && FMath::IsNearlyEqual(StateClock, When, 0.05f))
 		{
 			const TCHAR* Names[] = { TEXT(""), TEXT("61 saboteur sneaking"), TEXT("62 saboteur tampering with breaker"), TEXT("63 saboteur running away") };
@@ -2219,10 +2405,22 @@ void ANLPlayerCharacter::NLDebugDrowned(int32 CamIndex)
 	// Oyuncu dışarıda, kameranın tarafında; Drowned'ın geleceği noktaya bakıyor
 	At(0.5f, [this, Spot]()
 	{
-		FVector P = Spot.GetLocation() + Spot.GetRotation().GetForwardVector().GetSafeNormal2D() * 650.f;
-		FHitResult Hit;
+		// Kameranın tarafında, noktayı arada bir şey olmadan gören en uygun zemin
+		FVector P = Spot.GetLocation();
 		FCollisionQueryParams Q(TEXT("NLDrw"), false, this);
-		if (GetWorld()->LineTraceSingleByChannel(Hit, P + FVector(0, 0, 600.f), P - FVector(0, 0, 3000.f), ECC_Visibility, Q)) P.Z = Hit.ImpactPoint.Z;
+		UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+		bool bFound = false;
+		for (const float Dist : { 550.f, 450.f, 350.f }) for (const float Turn : { 0.f, 25.f, -25.f, 50.f, -50.f, 80.f, -80.f })
+		{
+			FNavLocation N;
+			FHitResult Block;
+			const FVector Try = Spot.GetLocation() + FRotator(0.f, Turn, 0.f).RotateVector(Spot.GetRotation().GetForwardVector().GetSafeNormal2D()) * Dist;
+			if (bFound || !Nav || !Nav->ProjectPointToNavigation(Try, N, FVector(60.f, 60.f, 250.f))) continue;
+			if (GetWorld()->LineTraceSingleByChannel(Block, N.Location + FVector(0, 0, 150.f), Spot.GetLocation() + FVector(0, 0, 60.f), ECC_Visibility, Q)) continue;
+			P = N.Location;
+			bFound = true;
+		}
+		if (!bFound) UE_LOG(LogTemp, Warning, TEXT("NLDebugDrowned: no place that sees the spot"));
 		SetActorLocation(P + FVector(0, 0, GetCapsuleComponent()->GetScaledCapsuleHalfHeight() + 5.f), false, nullptr, ETeleportType::TeleportPhysics);
 		if (Controller) Controller->SetControlRotation((Spot.GetLocation() - P).Rotation() + FRotator(-5.f, 0, 0));
 		if (Flashlight->IsOn()) Flashlight->Toggle();
@@ -2236,6 +2434,19 @@ void ANLPlayerCharacter::NLDebugDrowned(int32 CamIndex)
 	TM.SetTimer(Poll, FTimerDelegate::CreateWeakLambda(this, [this, Dir, State, Shot, LookAtDrowned]()
 	{
 		ANLDrowned* D = Dir->GetDrowned();
+		// Yürüyüşten duruşa ve duruştan kaçışa geçiş: sık kareler, kalça ve ayak yükseklikleri
+		if (D && D->IsShown() && *State <= 3 && FVector::Dist(D->GetActorLocation(), GetActorLocation()) < 900.f)
+		{
+			static int32 Tick = 0;
+			TInlineComponentArray<UNLBodyRigComponent*> Rigs(D);
+			if (Tick++ % 3 == 0 && Rigs.Num())
+			{
+				const float Floor = D->GetActorLocation().Z - D->GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
+				UE_LOG(LogTemp, Log, TEXT("NLGecis: state=%d hiz=%.0f kalca=%.0f kafa=%.0f ayak=%.0f/%.0f"), int32(Dir->GetState()), D->GetVelocity().Size2D(), Rigs[0]->GetSocketLocation(TEXT("pelvis")).Z - Floor,
+					Rigs[0]->GetSocketLocation(TEXT("head")).Z - Floor, Rigs[0]->GetSocketLocation(TEXT("foot_l")).Z - Floor, Rigs[0]->GetSocketLocation(TEXT("foot_r")).Z - Floor);
+				Shot(TEXT("gecis"));
+			}
+		}
 		if (*State == 0 && Dir->GetState() == ENLDrownedState::Watching)
 		{
 			*State = 1;
@@ -2256,7 +2467,7 @@ void ANLPlayerCharacter::NLDebugDrowned(int32 CamIndex)
 			FTimerHandle H;
 			GetWorldTimerManager().SetTimer(H, FTimerDelegate::CreateWeakLambda(this, [Shot]() { Shot(TEXT("404 flashlight: drowned covers its face")); }), 0.4f, false);
 		}
-		if (*State >= 1 && *State < 3) LookAtDrowned();
+		if (D && D->IsShown()) LookAtDrowned();
 		if (*State == 2 && D && D->IsRunning())
 		{
 			*State = 3;

@@ -88,6 +88,14 @@ public:
 	// Dönmemiş haldeki bakış yönü (kök + kameranın başlangıç yönü)
 	FRotator GetBaseViewRotation() const;
 	bool IsPowered() const;
+	// Bu nokta kameranın (ortadaki, dönmemiş) görüntüsünde mi: menzil, açı ve arada engel yok
+	bool CanSee(const FVector& Point, const AActor* Ignore = nullptr, float Range = 2200.f) const;
+	// Noktanın (dönmemiş) görüntüdeki yeri: -1..1, sağ ve yukarı artı. Kameranın arkasındaysa false.
+	bool ProjectToFeed(const FVector& Point, FVector2D& Out) const;
+	// Yolun ne kadarı bu kamerada görünür (0..1); bStartSeen: yolun başı görüntünün içinde mi
+	float GetSeenShare(const TArray<FVector>& Path, bool& bStartSeen, const AActor* Ignore = nullptr) const;
+	// Oyuncu masada ve şu an bu kameraya bakıyor
+	bool IsWatched() const { return bControlled; }
 
 	UPROPERTY(BlueprintAssignable, Category = "NL|Camera")
 	FNLOnCameraFlashed OnFlashed;
@@ -100,6 +108,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<USceneCaptureComponent2D> SceneCapture;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<USpotLightComponent> DefenseLight;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UArrowComponent> DrownedSpawnPoint;
+	// Gece görüşünün kızılötesi ışığı: izlenen kameradaki yaratığı (Boğulmuş, Sabotajcı) karanlıktan ayırır. Sadece oyuncu masadayken yanar.
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<class UPointLightComponent> InfraredLight;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UNLPowerConsumerComponent> PowerConsumer;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Camera") FText CameraName = FText::FromString(TEXT("Cam01"));
@@ -130,6 +140,9 @@ protected:
 	// Yanma efektinin süresi (sn)
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0.05")) float BurnDuration = 0.7f;
 
+	// Kızılötesi ışığın şiddeti (cd); 0 = kapalı
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0")) float InfraredIntensity = 2.2f;
+
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashPeakIntensity = 80000.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashRiseTime = 0.06f;
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashFadeTime = 1.6f;
@@ -147,6 +160,7 @@ protected:
 
 private:
 	void ApplyCCTVLook();
+	void UpdateInfrared();
 
 	float FlashElapsed = -1.f;
 	float CooldownRemaining = 0.f;

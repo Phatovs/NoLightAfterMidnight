@@ -1,9 +1,12 @@
 #include "NLSaboteur.h"
 #include "NLBodyRigComponent.h"
 #include "NLCreatureLooks.h"
+#include "NLSecurityCamera.h"
 #include "NLPowerSubsystem.h"
+#include "NLGenerator.h"
 #include "AIController.h"
 #include "Navigation/PathFollowingComponent.h"
+#include "NavigationPath.h"
 #include "NavigationSystem.h"
 #include "Components/CapsuleComponent.h"
 #include "Components/SkeletalMeshComponent.h"
@@ -43,17 +46,29 @@ ANLSaboteur::ANLSaboteur()
 	BodyRig->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -90.f), FRotator(0.f, -90.f, 0.f));
 	BodyRig->bHideHead = false;
 	BodyRig->SetCastShadow(true);
+	BodyRig->SetLightingChannels(true, true, false);   // kameraların kızılötesi ışığı da vurur
 	if (UMaterialInterface* Dark = DarkFinder.Get())
 	{
 		BodyRig->SetMaterial(0, Dark);
 		BodyRig->SetMaterial(1, Dark);
 	}
 
+	static ConstructorHelpers::FObjectFinderOptional<UAnimSequence> IdleFinder(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle"));
+	Locomotion.Idle = IdleFinder.Get();
+	NL_DEFAULT_ANIM(Locomotion.WalkFwd, "AS_NL_Saboteur_Sneak");
+	NL_DEFAULT_ANIM(Locomotion.RunFwd, "AS_NL_Run_Fwd");
+	Locomotion.WalkStride = 212.f;
+	Locomotion.RunStride = 260.f;
+	Locomotion.RunBlendStart = 180.f;
+	Locomotion.RunBlendEnd = 560.f;
+	Locomotion.FullWalkSpeed = 30.f;
+	NL_DEFAULT_ANIM(TamperAnimation, "AS_NL_Saboteur_Tamper");
+
 	AIControllerClass = AAIController::StaticClass();
 	AutoPossessAI = EAutoPossessAI::PlacedInWorldOrSpawned;
 	bUseControllerRotationYaw = false;
 	GetCharacterMovement()->bOrientRotationToMovement = true;
-	GetCharacterMovement()->RotationRate = FRotator(0.f, 540.f, 0.f);
+	GetCharacterMovement()->RotationRate = FRotator(0.f, 170.f, 0.f);
 
 	// Oyuncuyu itmesin / oyuncu ona takılmasın
 	GetCapsuleComponent()->SetCollisionResponseToChannel(ECC_Pawn, ECR_Ignore);
@@ -68,12 +83,25 @@ void ANLSaboteur::BeginPlay()
 		BodyRig->SetSkinnedAssetAndUpdate(Body);
 	}
 	BodyRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Saboteur);
+	Clips = UNLClipAnimInstance::Install(GetMesh(), Locomotion);
 	BodyRig->SetDriver(GetMesh());
 	FNLBodyPoseInput& In = BodyRig->GetPoseInput();
 	In.bHoldFlashlight = false;
 	In.IdleArmHold = 0.f;
+	In.bAnimatedArms = Clips != nullptr;
 
 	Vanish();
+}
+
+ANLSaboteur* ANLSaboteur::Preload(UWorld* World)
+{
+	if (!World) return nullptr;
+	for (TActorIterator<ANLSaboteur> It(World); It; ++It) return *It;
+	FActorSpawnParameters P;
+	P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+	ANLSaboteur* S = World->SpawnActor<ANLSaboteur>(ANLSaboteur::StaticClass(), FTransform(FVector(0.f, 0.f, -20000.f)), P);
+	if (S && !S->GetController()) S->SpawnDefaultController();
+	return S;
 }
 
 bool ANLSaboteur::RequestSabotage(UWorld* World, AActor* InTarget, TFunction<void()> InApply)
@@ -88,10 +116,7 @@ bool ANLSaboteur::RequestSabotage(UWorld* World, AActor* InTarget, TFunction<voi
 	}
 	if (!Free)
 	{
-		FActorSpawnParameters P;
-		P.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-		Free = World->SpawnActor<ANLSaboteur>(ANLSaboteur::StaticClass(), FTransform(FVector(0.f, 0.f, -20000.f)), P);
-		if (Free && !Free->GetController()) Free->SpawnDefaultController();
+		Free = Preload(World);
 	}
 	if (!Free) return false;
 
@@ -106,7 +131,7 @@ void ANLSaboteur::Begin(AActor* InTarget, TFunction<void()> InApply)
 	bApplied = false;
 
 	FVector Spawn, Approach;
-	if (!FindApproachPoint(InTarget, Approach) || !FindHiddenNavPoint(Approach, SpawnMinDistance, SpawnMaxDistance, Spawn))
+	if (!FindApproachPoint(InTarget, Approach) || (!FindHiddenNavPoint(Approach, SpawnMinDistance, SpawnMaxDistance, Spawn) && !FindHiddenNavPoint(Approach, 350.f, SpawnMaxDistance, Spawn)))
 	{
 		UE_LOG(LogNLSaboteur, Warning, TEXT("Saboteur: no spawn/approach point for %s, applying directly"), *GetNameSafe(InTarget));
 		Apply();
@@ -115,6 +140,52 @@ void ANLSaboteur::Begin(AActor* InTarget, TFunction<void()> InApply)
 		return;
 	}
 	ApproachPoint = Approach;
+
+	// Belirdiği yer yürünecek yola göre seçilir: kuş uçuşu yakın ama yolu dolambaçlı olan noktadan zamanında varamazdı
+	auto PathLength = [this, &Approach](const FVector& From)
+	{
+		const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), From, Approach);
+		return Path && Path->IsValid() && !Path->IsPartial() ? float(Path->GetPathLength()) : 1.e6f;
+	};
+	float Walk = PathLength(Spawn);
+	// Hedefi gören kamera: oyuncu onu gelirken de görebilsin
+	const ANLSecurityCamera* Watcher = nullptr;
+	for (TActorIterator<ANLSecurityCamera> It(GetWorld()); It; ++It)
+	{
+		if (It->CanSee(Approach + FVector(0.f, 0.f, 110.f), this) && (!Watcher || FVector::Dist(It->GetActorLocation(), Approach) < FVector::Dist(Watcher->GetActorLocation(), Approach))) Watcher = *It;
+	}
+	for (int32 i = 0; i < 8 && Walk > MaxSneakPath; ++i)
+	{
+		FVector Other;
+		if (!FindHiddenNavPoint(Approach, i < 4 ? SpawnMinDistance : 350.f, FMath::Lerp(SpawnMaxDistance, SpawnMinDistance, i / 8.f), Other)) continue;
+		const float L = PathLength(Other);
+		if (L < Walk) { Walk = L; Spawn = Other; }
+	}
+	// Hedef kapalı yerdeyse (kulübedeki sigorta kutusu) en yakın kameranın önünden geçerek gider
+	if (!Watcher)
+	{
+		float Near = 1800.f;
+		for (TActorIterator<ANLSecurityCamera> C(GetWorld()); C; ++C)
+		{
+			const float D = FVector::Dist(C->GetActorLocation(), Approach);
+			if (D < Near) { Near = D; Watcher = *C; }
+		}
+	}
+	float BestSeen = -1.f;
+	for (int32 i = 0; Watcher && i < 14; ++i)
+	{
+		FVector Other = Spawn;   // ilk aday: şu anki yer
+		if (i > 0 && !FindHiddenNavPoint(Approach, 600.f, SpawnMaxDistance, Other, 6)) continue;
+		const UNavigationPath* Path = UNavigationSystemV1::FindPathToLocationSynchronously(GetWorld(), Other, Approach);
+		if (!Path || !Path->IsValid() || Path->IsPartial() || Path->GetPathLength() > MaxSneakPath) continue;
+		bool bStartSeen = false;
+		const float Seen = Watcher->GetSeenShare(Path->PathPoints, bStartSeen, this) * Path->GetPathLength();
+		if (bStartSeen || Seen <= BestSeen) continue;   // görüntünün içinde birden belirmesin
+		BestSeen = Seen;
+		Spawn = Other;
+		Walk = Path->GetPathLength();
+	}
+	SneakLimit = Walk < 1.e5f ? FMath::Max(GiveUpTime, Walk / FMath::Max(SneakSpeed, 1.f) * 1.4f + 5.f) : GiveUpTime;
 
 	const float Half = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	SetActorLocationAndRotation(Spawn + FVector(0.f, 0.f, Half + 2.f), FRotator(0.f, (Approach - Spawn).Rotation().Yaw, 0.f), false, nullptr, ETeleportType::TeleportPhysics);
@@ -125,7 +196,7 @@ void ANLSaboteur::Begin(AActor* InTarget, TFunction<void()> InApply)
 
 	EnterState(EState::Sneaking);
 	MoveTo(ApproachPoint, SneakSpeed);
-	UE_LOG(LogNLSaboteur, Log, TEXT("Saboteur: sneaking to %s from %.0f cm away"), *GetNameSafe(InTarget), FVector::Dist(Spawn, Approach));
+	UE_LOG(LogNLSaboteur, Log, TEXT("Saboteur: sneaking to %s from %.0f cm away (walks %.0f cm, %.0f cm of it on camera, gives up after %.0f s)"), *GetNameSafe(InTarget), FVector::Dist(Spawn, Approach), Walk, BestSeen, SneakLimit);
 }
 
 void ANLSaboteur::EnterState(EState NewState)
@@ -147,6 +218,8 @@ void ANLSaboteur::Vanish()
 	EnterState(EState::Idle);
 	Target.Reset();
 	ApplyFn = nullptr;
+	bTamperClip = false;
+	if (Clips) Clips->StopActions(0.f);
 	if (AAIController* AI = Cast<AAIController>(GetController())) AI->StopMovement();
 	GetCharacterMovement()->DisableMovement();
 	SetActorHiddenInGame(true);
@@ -159,6 +232,7 @@ void ANLSaboteur::Vanish()
 
 void ANLSaboteur::MoveTo(const FVector& Point, float Speed)
 {
+	BaseSpeed = Speed;
 	GetCharacterMovement()->MaxWalkSpeed = Speed;
 	if (AAIController* AI = Cast<AAIController>(GetController()))
 	{
@@ -167,7 +241,16 @@ void ANLSaboteur::MoveTo(const FVector& Point, float Speed)
 	}
 }
 
-bool ANLSaboteur::FindHiddenNavPoint(const FVector& Around, float MinDist, float MaxDist, FVector& Out) const
+void ANLSaboteur::StartFleeRun()
+{
+	const FVector Loc = GetActorLocation();
+	// Kulübeden çıktıysa yolu, geldiği (bağlantılı) noktadan ara
+	if (!FindHiddenNavPoint(StepInTime > 0.f ? ApproachPoint : Loc, 1000.f, 2600.f, FleePoint)) FleePoint = Loc - GetActorForwardVector() * 1000.f;
+	StateTime = 0.f;
+	MoveTo(FleePoint, FleeSpeed);
+}
+
+bool ANLSaboteur::FindHiddenNavPoint(const FVector& Around, float MinDist, float MaxDist, FVector& Out, int32 Tries) const
 {
 	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 	if (!Nav) return false;
@@ -176,7 +259,7 @@ bool ANLSaboteur::FindHiddenNavPoint(const FVector& Around, float MinDist, float
 	const FVector Eye = Player ? Player->GetActorLocation() + FVector(0.f, 0.f, 60.f) : FVector::ZeroVector;
 
 	float BestScore = -1.f;
-	for (int32 i = 0; i < 40; ++i)
+	for (int32 i = 0; i < Tries; ++i)
 	{
 		FNavLocation P;
 		if (!Nav->GetRandomReachablePointInRadius(Around, MaxDist, P)) continue;
@@ -193,6 +276,8 @@ bool ANLSaboteur::FindHiddenNavPoint(const FVector& Around, float MinDist, float
 			bOutOfSight = GetWorld()->LineTraceSingleByChannel(Hit, Eye, P.Location + FVector(0.f, 0.f, 90.f), ECC_Visibility, Params);
 			FromPlayer = FVector::Dist2D(P.Location, Player->GetActorLocation());
 		}
+		// İzlenen kamerada birden bitmesin / kaybolmasın: görüntünün dışından girer
+		for (TActorIterator<ANLSecurityCamera> It(GetWorld()); It; ++It) if (It->IsWatched() && It->CanSee(P.Location + FVector(0.f, 0.f, 90.f), this, 4000.f)) { bOutOfSight = false; break; }
 		const float Score = (bOutOfSight ? 100000.f : 0.f) + FMath::Min(FromPlayer, 1500.f) * 2.f + D * 0.2f;
 		if (Score > BestScore)
 		{
@@ -216,12 +301,14 @@ bool ANLSaboteur::FindApproachPoint(const AActor* InTarget, FVector& Out) const
 
 	bool bFound = false;
 	float BestScore = -1.f;
-	for (int32 i = 0; i < 8; ++i)
+	int32 OffNav = 0, Blocked = 0, Isolated = 0;
+	// Yakın halkada yer yoksa (duvara asılı kutu, dar iskele) biraz daha uzağı dene
+	for (int32 i = 0; i < 128 && !(bFound && i % 16 == 0); ++i)
 	{
-		const float A = 2.f * PI * i / 8.f;
-		const FVector Probe = C + FVector(FMath::Cos(A), FMath::Sin(A), 0.f) * Radius;
+		const float A = 2.f * PI * (i % 16) / 16.f;
+		const FVector Probe = C + FVector(FMath::Cos(A), FMath::Sin(A), 0.f) * (Radius + 35.f * (i / 16));
 		FNavLocation P;
-		if (!Nav->ProjectPointToNavigation(Probe, P, FVector(40.f, 40.f, 400.f))) continue;
+		if (!Nav->ProjectPointToNavigation(Probe, P, FVector(40.f, 40.f, 400.f))) { ++OffNav; continue; }
 
 		// Arada duvar var mı? (göğüs hizasından hedefin merkezine)
 		FHitResult Hit;
@@ -229,10 +316,20 @@ bool ANLSaboteur::FindApproachPoint(const AActor* InTarget, FVector& Out) const
 		if (Player) Params.AddIgnoredActor(Player);
 		const FVector Chest = P.Location + FVector(0.f, 0.f, 110.f);
 		const bool bHit = GetWorld()->LineTraceSingleByChannel(Hit, Chest, C, ECC_Visibility, Params);
-		if (bHit && Hit.GetActor() != InTarget) continue;
+		if (bHit && Hit.GetActor() != InTarget && FVector::Dist(Hit.ImpactPoint, C) > 45.f) { ++Blocked; continue; }   // kutunun arkasındaki duvar engel sayılmaz
 
-		// Hedefe yakın olanı tercih et
-		const float Score = 1000.f - FVector::Dist2D(P.Location, C);
+		// Kopuk NavMesh parçası (kutunun üstü, dar çıkıntı) olmaz: oraya yürünemez
+		float Reach = 0.f;
+		for (int32 k = 0; k < 12 && Reach < 350.f; ++k)
+		{
+			FNavLocation Q;
+			if (Nav->GetRandomReachablePointInRadius(P.Location, SpawnMaxDistance, Q)) Reach = FMath::Max(Reach, float(FVector::Dist2D(Q.Location, P.Location)));
+		}
+		if (Reach < 350.f) { ++Isolated; continue; }
+
+		// Hedefe yakın olanı tercih et; bir güvenlik kamerası görüyorsa kesinlikle orası (oyuncu onu iş başında yakalayabilsin)
+		float Score = 1000.f - FVector::Dist2D(P.Location, C);
+		for (TActorIterator<ANLSecurityCamera> It(GetWorld()); It; ++It) if (It->CanSee(Chest, this)) { Score += 10000.f; break; }
 		if (Score > BestScore)
 		{
 			BestScore = Score;
@@ -240,6 +337,8 @@ bool ANLSaboteur::FindApproachPoint(const AActor* InTarget, FVector& Out) const
 			bFound = true;
 		}
 	}
+	if (!bFound) UE_LOG(LogNLSaboteur, Warning, TEXT("Saboteur: no approach point at %s (radius %.0f, off navmesh %d, blocked %d, isolated %d)"), *C.ToCompactString(), Radius, OffNav, Blocked, Isolated);
+	if (bFound) UE_LOG(LogNLSaboteur, Log, TEXT("Saboteur: target %s, stands at %s (%.0f cm away)"), *C.ToCompactString(), *Out.ToCompactString(), FVector::Dist2D(Out, C));
 	return bFound;
 }
 
@@ -267,7 +366,18 @@ void ANLSaboteur::Tick(float DeltaSeconds)
 		{
 			UE_LOG(LogNLSaboteur, Verbose, TEXT("Saboteur sneaking: at %s, %.0f cm to go, speed %.0f"), *Loc.ToCompactString(), FVector::Dist2D(Loc, ApproachPoint), GetVelocity().Size2D());
 		}
-		const bool bStuck = StateTime > GiveUpTime;
+		const bool bStuck = StateTime > SneakLimit;
+		if (bStuck && !bArrived && T && FVector::Dist2D(Loc, ApproachPoint) > 250.f)
+		{
+			// Yolda takıldı: uzaktan boşluğu kurcalamasın, arıza olur ve kaçar
+			UE_LOG(LogNLSaboteur, Log, TEXT("Saboteur: could not reach the target (%.0f cm left)"), FVector::Dist2D(Loc, ApproachPoint));
+			Apply();
+			StepInTime = 0.f;
+			bSteppingOut = false;
+			EnterState(EState::Fleeing);
+			StartFleeRun();
+			return;
+		}
 		if (bArrived || bStuck || !T)
 		{
 			if (AAIController* AI = Cast<AAIController>(GetController())) AI->StopMovement();
@@ -279,11 +389,23 @@ void ANLSaboteur::Tick(float DeltaSeconds)
 				HandPoint = Box.GetClosestPointTo(Chest);
 				HandPoint += (Chest - HandPoint).GetSafeNormal() * 4.f;
 			}
+			StepInTime = 0.f;
 			EnterState(EState::Tampering);
+			// Jeneratörü yakalanan animasyonla eğilip kurcalar; duvardaki sigorta kutusunda elleri kod yönlendirir
+			bTamperClip = Clips && TamperAnimation && T && T->IsA<ANLGenerator>();
+			if (bTamperClip)
+			{
+				// Eğilince eller aşağıda çalışır: göğüs yerine kalça hizasındaki yüze uzan
+				const FVector Low = Loc - FVector(0.f, 0.f, 8.f);
+				HandPoint = T->GetComponentsBoundingBox().GetClosestPointTo(Low);
+				HandPoint += (Low - HandPoint).GetSafeNormal() * 4.f;
+			}
+			if (bTamperClip) Clips->PlayAction(TamperAnimation, TamperAnimation->GetPlayLength() / FMath::Max(TamperDuration + 0.3f, 0.5f), 0.35f, 0.35f);
 		}
 	}
 	else if (State == EState::Tampering)
 	{
+		bool bSteppingIn = false;
 		// Hedefe dön, elleriyle kurcala; alçak hedefte eğilir
 		if (T)
 		{
@@ -294,7 +416,15 @@ void ANLSaboteur::Tick(float DeltaSeconds)
 			FVector ToHand = HandPoint - Loc;
 			ToHand.Z = 0.f;
 			const float Gap = ToHand.Size() - TamperReach;
-			if (Gap > 2.f)
+			if (Gap > 30.f && StepInTime < 7.f && (StepInTime < 0.6f || GetVelocity().Size2D() > 25.f))
+			{
+				// Kutu kulübenin içinde: son adımları yürüyerek atar, varmadan kurcalamaya başlamaz
+				StepInTime += DeltaSeconds;
+				StateTime = 0.f;
+				bSteppingIn = true;
+				AddMovementInput(ToHand.GetSafeNormal());
+			}
+			else if (Gap > 2.f)
 			{
 				const FVector Step = ToHand.GetSafeNormal() * FMath::Min(Gap, 120.f * DeltaSeconds);
 				SetActorLocation(Loc + Step, true);
@@ -306,22 +436,50 @@ void ANLSaboteur::Tick(float DeltaSeconds)
 		WantHands = 1.f;
 		Lean = bLowTarget ? 22.f : 6.f;
 
-		if (StateTime >= TamperDuration * 0.75f) Apply();
+		if (bTamperClip)
+		{
+			// Eğilme ve el hareketi animasyondan; eller hedefe değsin diye kısmen hedefe çekilir
+			WantCrouch = 0.f;
+			WantHands = 0.55f;
+			Lean = 0.f;
+		}
+
+		if (bSteppingIn)
+		{
+			WantCrouch = 1.f;
+			WantHands = 0.f;
+			Lean = 16.f;
+		}
+
+		if (StateTime >= TamperDuration * 0.75f)
+		{
+			if (!bApplied) UE_LOG(LogNLSaboteur, Log, TEXT("Saboteur: hands on the target from %.0f cm after %.1f s of stepping in"), FVector::Dist2D(HandPoint, GetActorLocation()), StepInTime);
+			Apply();
+		}
 		if (StateTime >= TamperDuration)
 		{
 			// Doğrul ve koşarak görüş dışına kaç
-			FVector Flee;
-			if (!FindHiddenNavPoint(Loc, 1000.f, 2600.f, Flee)) Flee = Loc - GetActorForwardVector() * 1000.f;
-			FleePoint = Flee;
 			EnterState(EState::Fleeing);
-			MoveTo(FleePoint, FleeSpeed);
+			// Kulübenin içinde NavMesh yok: önce girdiği yere koşar, yolu oradan bulur
+			bSteppingOut = StepInTime > 0.f && FVector::Dist2D(Loc, ApproachPoint) > 20.f;
+			if (bSteppingOut) GetCharacterMovement()->MaxWalkSpeed = BaseSpeed = FleeSpeed;
+			else StartFleeRun();
 		}
 	}
 	else if (State == EState::Fleeing)
 	{
 		WantCrouch = 0.f;
 		Lean = 10.f;
-		if (FVector::Dist2D(Loc, FleePoint) < 80.f || StateTime > 9.f)
+		if (bSteppingOut)
+		{
+			AddMovementInput((ApproachPoint - Loc).GetSafeNormal2D());
+			if (FVector::Dist2D(Loc, ApproachPoint) < 20.f || StateTime > 6.f)
+			{
+				bSteppingOut = false;
+				StartFleeRun();
+			}
+		}
+		else if (FVector::Dist2D(Loc, FleePoint) < 80.f || StateTime > 12.f)
 		{
 			UE_LOG(LogNLSaboteur, Log, TEXT("Saboteur: escaped and vanished"));
 			Vanish();
@@ -335,11 +493,25 @@ void ANLSaboteur::Tick(float DeltaSeconds)
 	FNLBodyPoseInput& In = BodyRig->GetPoseInput();
 	In.View = GetActorTransform();
 	In.bHoldFlashlight = false;
+	// İş başında kendi kendine mırıldanır, kaçarken bağırır
+	In.MouthTalk = 0.45f;
+	In.MouthOpen = State == EState::Fleeing && StateTime < 1.6f ? 0.9f : 0.f;
+	if (Clips && BaseSpeed > 0.f)
+	{
+		// Ağır ve sürüyen adımlar
+		GetCharacterMovement()->MaxWalkSpeed = BaseSpeed * Clips->GetHeavyPace();
+		In.HeavyPhase = Clips->GetPhase();
+		In.HeavyAlpha = FMath::FInterpTo(In.HeavyAlpha, State == EState::Fleeing ? 0.9f : State == EState::Sneaking ? 0.45f : 0.f, DeltaSeconds, 3.f);
+	}
 	In.CrouchAlpha = Crouch;
 	In.CrouchDepth = SneakCrouchDepth;
-	In.ExtraLean = Lean * FMath::Max(Crouch, 0.4f);
+	// Yakalanan yürüyüş gövdeyi zaten öne eğiyor: kodla ikinci kez eğme
+	const bool bClipLean = Clips && State != EState::Tampering;
+	In.CrouchLean = Clips ? 0.f : 28.f;
+	In.ExtraLean = bClipLean ? 0.f : Lean * FMath::Max(Crouch, 0.4f);
+	if (Clips && State == EState::Tampering && !bTamperClip) In.ExtraLean += 28.f * Crouch;
 	// Sinsice yürürken kollar gövdeye yakın, kurcalarken eller hedefte titrer
-	In.IdleArmHold = State == EState::Sneaking ? 0.6f : 0.f;
+	In.IdleArmHold = !Clips && State == EState::Sneaking ? 0.6f : 0.f;
 	const FVector Right = GetActorRightVector();
 	const FVector Fiddle = FVector(0.f, 0.f, FMath::Sin(StateTime * 17.f) * 3.f) + Right * FMath::Cos(StateTime * 13.f) * 2.f;
 	In.ReachAlphaL = In.ReachAlphaR = Hands;

@@ -28,7 +28,7 @@ public class NoLightAfterMidnight : ModuleRules
 			"DeveloperSettings"
 		});
 
-		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "Landscape" });
+		PrivateDependencyModuleNames.AddRange(new string[] { "ApplicationCore", "Landscape", "AudioMixer" });
 
 		PublicIncludePaths.AddRange(new string[] {
 			"NoLightAfterMidnight",

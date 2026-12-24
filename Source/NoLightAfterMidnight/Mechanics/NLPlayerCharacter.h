@@ -4,6 +4,7 @@
 #include "CoreMinimal.h"
 #include "GameFramework/Character.h"
 #include "NLTypes.h"
+#include "NLClipAnimInstance.h"
 #include "NLPlayerCharacter.generated.h"
 
 class UCameraComponent;
@@ -60,6 +61,8 @@ public:
 	// --- Sigorta kutusu arayüzü ---
 	void OpenFuseBox(ANLFuseBox* Box);
 	void CloseFuseBox();
+	// 7. gece bitti: girişler kapanır, açık panel varsa kapanır; HUD (bitiş yazısı) görünür kalır
+	void BeginEnding();
 	void CloseFuseBoxWithBlend(float BlendTime);
 	// Şalter açıkken sigortaya dokununca: arayüz kapanır, ekran elektriklenir ve sallanır
 	void ElectricShock();
@@ -121,6 +124,12 @@ public:
 	UFUNCTION(Exec) void NLDebugRunnerRepair();
 	// Test: Sabotajcı şalteri indirirken (sinsice yürüme, kurcalama, kaçış) ekran görüntüleri
 	UFUNCTION(Exec) void NLDebugShots6();
+	// Yakalanan animasyonları test: yürüme, koşma, bidon alma/bırakma (kare alıp çıkar)
+	UFUNCTION(Exec) void NLDebugAnims();
+	// Boğulmuş: bekleme, ışık tepkisi, flaş, saldırı
+	UFUNCTION(Exec) void NLDebugAnimsDrowned();
+	// Sabotajcı jeneratörde: eğilerek yürüme, kurcalama, kaçış
+	UFUNCTION(Exec) void NLDebugAnimsSaboteur();
 	// Test: sigorta kutusu (sabotaj, elektrik çarpması, düzeltme) ekran görüntüleri
 	UFUNCTION(Exec) void NLDebugFuseUI();
 	// Test: gerçek fare girişiyle (imleç + sol tuş) sigorta sürükleme ve şalter kolu
@@ -129,6 +138,10 @@ public:
 	UFUNCTION(Exec) void NLDebugCamUI();
 	// Lurker: belirir, kamera gözüne çevrilip 3 kez yakılır; sonra tekrar belirir ve süre dolunca saldırır
 	UFUNCTION(Exec) void NLDebugLurker();
+	// Lurker her kamerada sırayla: kamera ona çevrilir, birer görüntü
+	UFUNCTION(Exec) void NLDebugLurkerCams();
+	// Lurker'ın süresi: oyuncu masada değilken 12 sn'nin altına inmez, elektrik kesilince durur
+	UFUNCTION(Exec) void NLDebugLurkerHold();
 	// Anne: 0 olayı başlat, 1 süre dolar (kararma, nefes, anne), 2 eli boş çocuğun dibine gir (çocuk jumpscare), 3 üç ayıcığı bul ve ver, 4 elde ayıcıkla çocuğun dibinde bekle (NLMotherHouse.cpp)
 	UFUNCTION(Exec) void NLDebugMother(int32 TestMode);
 	// Ev: her çekmece, dolap ve kapının önüne geçip artı + E ile açar / kapatır, masaya oturup kalkar, iki kapıdan yürüyerek geçer (NLDrawer.cpp)
@@ -139,10 +152,40 @@ public:
 	UFUNCTION(Exec) void NLDebugRepairPanel();
 	// Test: masaya oturup bütün kameraları sırayla gösterir (normal + kamera ışığı)
 	UFUNCTION(Exec) void NLDebugCamFeeds();
+	// Beş kamera: dururken ve dönerken görüntü + FPS
+	UFUNCTION(Exec) void NLDebugCamPan();
 	// Jumpscare görüntüsü: 0 Runner, 1 Boğulmuş, 2 Anne, 3 çocuk, 4 Lurker
 	UFUNCTION(Exec) void NLDebugScare(int32 Which);
+	// Bütün saldırılar sırayla (0 Koşucu, 1 Boğulmuş, 2 Anne, 3 Kız), oyuncuyu öldürmeden
+	UFUNCTION(Exec) void NLDebugAttacks(int32 Which);
+	// Ses kaydı (Saved/NLSes.wav), oyun sonu ekranı, benzin dökme, tamirden sonra yakalanma, yüzler (NLDebugKontrol.cpp)
+	UFUNCTION(Exec) void NLDebugRecord(float Seconds);
+	UFUNCTION(Exec) void NLDebugGameOver(int32 Which);
+	UFUNCTION(Exec) void NLDebugPour();
+	// Koşucu yolları: Count yerden (evin içi dahil) aynı anda koşturur, oyuncuya varamayanın nerede neye takıldığını yazar. Where 0: oyuncu jeneratörde, 1: evin içinde
+	UFUNCTION(Exec) void NLDebugRoutes(int32 Count, int32 Where);
+	UFUNCTION(Exec) void NLDebugRepairCaught();
+	UFUNCTION(Exec) void NLDebugFaces(int32 Mouth);
+	// Fragman çekimi (NLDebugFragman.cpp): Dis, Yuzler, Ev, Anne, Kosucu, Sabotaj, Oda
+	UFUNCTION(Exec) void NLTrailer(const FString& Scene);
+	// Başka bir test komutunu filme alır: ad, başlangıç, süre, arayüz görünsün mü
+	UFUNCTION(Exec) void NLTrailerRec(const FString& Name, float Start, float Duration, int32 bUI);
+	// Masada otururken Boğulmuş'u From..To kameralarına sırayla getirir: bekleyişi ve ışık tepkisi kamera ekranından çekilir
+	UFUNCTION(Exec) void NLDebugCamDrowned(int32 From, int32 To);
+	// Kamera ışığı: First-Last arası tepkileri verilen kamerada (-1: sırayla) baştan kaçışa kadar kare kare çeker
+	UFUNCTION(Exec) void NLDebugCamFlash(int32 Camera, int32 First, int32 Last);
+	// Masada otururken sabotajcı gelir, onu gören kameradan çekilir: 0 jeneratör, 1 sigorta kutusu
+	UFUNCTION(Exec) void NLDebugCamSaboteur(int32 Which);
+	// Boğulmuş'un kamera ışığı tepkilerini (7) ve kameraya bakışlarını sırayla, yakından çeker
+	UFUNCTION(Exec) void NLDebugFlashTypes();
+	// Beş canavar modeli yan yana (önden ve arkadan)
+	UFUNCTION(Exec) void NLDebugCreatures();
+	// Koşan canavarı yanından izler, yakalayınca oyuncunun gözüne döner: 0 Runner, 1 Anne
+	UFUNCTION(Exec) void NLDebugFollow(int32 Which);
 	// Feneri şarj istasyonuna bırakır, geri alır
 	UFUNCTION(Exec) void NLDebugCharger();
+	// Animasyon denetimi (NLDebugAnimKontrol.cpp): kemikleri kare kare ölçer, kareleri Saved/Anim altına yazar
+	UFUNCTION(Exec) void NLDebugAnimKontrol(int32 First, int32 Last);
 	// Duvar anahtarı: önüne gelip E ile basar; tuşun basılı hali, dışarıdaki lambanın yanışı ve tuşun geri dönüşü
 	UFUNCTION(Exec) void NLDebugWallSwitch();
 	// Test: artı ve odak (dibinde, yanında, boşlukta) arayüzlü ekran görüntüleri
@@ -235,7 +278,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Body") float StandDuration = 1.7f;
 	// Kalkınca sandalyeden ne kadar geri çekilir
 	UPROPERTY(EditAnywhere, Category = "NL|Body") float StandStepBack = 40.f;
-	UPROPERTY(EditAnywhere, Category = "NL|Body") float PickupDuration = 1.1f;
+	UPROPERTY(EditAnywhere, Category = "NL|Body") float PickupDuration = 2.2f;
 	UPROPERTY(EditAnywhere, Category = "NL|Body") float PickupCrouchDepth = 50.f;
 
 	// Nesnenin görünen sınırına bu mesafeden (cm) yakınsan E ile etkileşebilirsin
@@ -273,6 +316,11 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Sprint") float ExhaustedSaturation = 0.08f;
 
 	UPROPERTY(EditAnywhere, Category = "NL|UI") TSubclassOf<UNLHUDWidget> HUDWidgetClass;
+
+	// Yakalanan animasyonlar: yürüme/koşma (dört yön) ve bidonu yerden alma / yere bırakma
+	UPROPERTY(EditAnywhere, Category = "NL|Animation") FNLLocomotionSet Locomotion;
+	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimSequence> PickupCanAnimation;
+	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimSequence> DropCanAnimation;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimMontage> SitMontage;
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") TObjectPtr<UAnimMontage> StandMontage;
@@ -319,6 +367,9 @@ private:
 
 	// Eğilip alma
 	float PickupTimer = -1.f;
+	UPROPERTY(Transient) TObjectPtr<UNLClipAnimInstance> Clips;
+	bool bPickupClip = false;
+	void PlayPickupClip(UAnimSequence* Sequence);
 	FVector PickupCanTop = FVector::ZeroVector;
 	FRotator PickupLookRotation = FRotator::ZeroRotator;
 

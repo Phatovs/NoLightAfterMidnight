@@ -36,6 +36,8 @@ public:
 
 	bool IsOpen() const { return bWantOpen; }
 	bool IsHoldActive() const { return Phase != EHoldPhase::None; }
+	// Yapay zekâ (Sabotajcı) kapalı kapıyı sessizce aralar; kapı tutulurken bir şey yapmaz
+	bool OpenByAI();
 	// Oyuncu SPACE'e bastı (kapıyı tutarken)
 	void HandleHoldInput();
 
@@ -117,6 +119,7 @@ private:
 	float PhaseTimer = 0.f;
 	float PhaseLength = 0.f;
 	int32 ChecksPassed = 0;
+	int32 MissesLeft = 0;
 	float NeedlePos = 0.f;
 	float ZoneStart = 0.5f;
 	float ZoneWidth = 0.2f;

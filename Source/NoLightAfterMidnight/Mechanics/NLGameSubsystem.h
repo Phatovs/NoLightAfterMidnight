@@ -50,7 +50,7 @@ public:
 
 	// --- Levellar ---
 	// Ana menüdeki NEW GAME bu level'i açar (eski ada: /Game/Levels/Lvl_Ada_Art)
-	FString GameLevel = TEXT("/Game/Levels/GameplayTest");
+	FString GameLevel = TEXT("/Game/Levels/MainLevel");
 	FString MenuLevel = TEXT("/Game/Levels/Lvl_MainMenu");
 
 	void StartNewGame(const UObject* WorldContext);

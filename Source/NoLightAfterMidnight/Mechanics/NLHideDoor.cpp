@@ -2,6 +2,7 @@
 #include "NLDefaults.h"
 #include "NLPlayerCharacter.h"
 #include "NLRunner.h"
+#include "NLNightScript.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/AudioComponent.h"
 #include "Engine/StaticMesh.h"
@@ -207,6 +208,16 @@ FText ANLHideDoor::GetInteractPrompt(const ANLPlayerCharacter* Player) const
 	return FText::FromString(bWantOpen ? TEXT("[E] Close door") : TEXT("[E] Open door"));
 }
 
+bool ANLHideDoor::OpenByAI()
+{
+	if (Phase != EHoldPhase::None || bWantOpen) return false;
+	bWantOpen = true;
+	bWasClosing = false;
+	UGameplayStatics::PlaySoundAtLocation(this, OpenSound, GetHandleGripLocation(), 0.5f, 0.85f);
+	UE_LOG(LogTemp, Log, TEXT("NLHideDoor: opened by an intruder"));
+	return true;
+}
+
 void ANLHideDoor::Interact(ANLPlayerCharacter* Player)
 {
 	if (Phase != EHoldPhase::None) return;
@@ -371,6 +382,7 @@ void ANLHideDoor::BeginHold(ANLPlayerCharacter* Player, ANLRunner* Runner)
 	HoldPlayer = Player;
 	HoldRunner = Runner;
 	ChecksPassed = 0;
+	MissesLeft = ANLNightScript::Get(GetWorld()) ? GetDefault<UNLNightSettings>()->DoorMisses : 0;
 	NeedlePos = 0.f;
 	UE_LOG(LogNLDoor, Log, TEXT("Hold the door: started (%d checks)"), NumChecks);
 
@@ -440,6 +452,15 @@ void ANLHideDoor::PassCheck()
 
 void ANLHideDoor::FailHold()
 {
+	if (MissesLeft > 0)
+	{
+		// Tek gecelik oynanış: ilk kaçırma affedilir, kapı sarsılır, aynı kontrol yeniden gelir
+		--MissesLeft;
+		UE_LOG(LogNLDoor, Log, TEXT("Hold the door: missed, %d misses left"), MissesLeft);
+		UGameplayStatics::PlaySoundAtLocation(this, CloseSound, GetHandleGripLocation(), 1.f, 0.8f);
+		SetPhase(EHoldPhase::Gap, FMath::FRandRange(GapMin, GapMax));
+		return;
+	}
 	UE_LOG(LogNLDoor, Log, TEXT("Hold the door: FAILED, the Runner breaks in"));
 	// Kapı içeri doğru zorla açılır, Runner jumpscare
 	bWantOpen = true;

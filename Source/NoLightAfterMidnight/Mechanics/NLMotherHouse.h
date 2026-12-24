@@ -81,6 +81,10 @@ public:
 
 	// Olayı hemen başlat (test / vitrin)
 	void StartEventNow();
+	// Tek gecelik oynanış (NLNightScript): kendiliğinden başlamaz. Oyuncu masadayken de başlayabilir.
+	void SetScripted() { bScripted = true; }
+	bool ScriptStart(int32 Count, float Seconds);
+	bool IsScriptIdle() const { return State == ENLMotherState::Waiting || State == ENLMotherState::Inactive; }
 	bool IsCryAudible() const;
 	void DebugSetTimeLeft(float Seconds) { TimeLeft = Seconds; }
 	// Çekmece / dolap kapağı açık mı (başka bir aktörse açık sayılır)
@@ -99,6 +103,8 @@ protected:
 	// Evin içi: oyuncu bunun içindeyken olay başlar; ayıcık bunun içine saklanır; anne bunun dışından gelir
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UBoxComponent> HouseArea;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<USkeletalMeshComponent> ChildMesh;
+	// Seçilmiş kız modeli (Project Settings > NL Creature Looks > Child). Varsa bu görünür, ChildMesh görünmez sürücü olur.
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<class UNLBodyRigComponent> ChildRig;
 	// Çocuğun ağlaması (konumlu: oyuncu sesten yerini bulur)
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UAudioComponent> CryAudio;
 	// Süre azaldıkça: stamina bitince gelen hırıltılı nefes
@@ -168,6 +174,7 @@ protected:
 private:
 	ENLMotherState State = ENLMotherState::Inactive;
 	float StateTimer = 0.f;
+	bool bScripted = false;
 	float TimeLeft = 0.f;
 	float Darkness = 0.f;         // hedef (süreye göre)
 	float ScreenDarkness = 0.f;   // HUD'a giden (yumuşatılmış + nabız)
@@ -184,6 +191,7 @@ private:
 	int32 LastWhisper = INDEX_NONE;
 	void UpdateWhispers(float DeltaSeconds, float Progress);
 	bool bChildShown = false;
+	bool bChildLook = false;
 	float Warn = 0.f;            // 0-1: oyuncu çocuğa yaklaştıkça
 	int32 TeddiesGiven = 0;
 	UPROPERTY(Transient) TArray<TObjectPtr<ANLTeddyBear>> Teddies;

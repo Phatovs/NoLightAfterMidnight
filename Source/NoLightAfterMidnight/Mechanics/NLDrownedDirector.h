@@ -62,7 +62,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Rules") float FlashlightRepelRange = 1800.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Rules") float FlashlightRepelTime = 0.35f;
 	// Koşarak gelme bu süreyi aşarsa yerine ışınlanır (sn)
-	UPROPERTY(EditAnywhere, Category = "NL|Timing") float MaxArriveTime = 20.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Timing") float MaxArriveTime = 30.f;
 	// Kaos kuralı: koşucu kovalarken / bağırıp gelirken ya da elektrik arızalıyken (jeneratör bozuk, şalter atmış, yakıt bitti)
 	// Drowned gelmez; kameradaysa geri koşup çekilir. Her şey düzelince bu kadar sn sakin kalınca tekrar gelebilir.
 	UPROPERTY(EditAnywhere, Category = "NL|Rules") bool bHoldDuringChaos = true;
@@ -88,18 +88,32 @@ private:
 	int32 MissCount = 0;
 	int32 CurrentDay = 1;
 	bool bFleePhase = false;
+	bool bScripted = false;
+	bool bHarmlessVisit = false;
+	int32 RepelCount = 0;
 	float FlashlightLitTime = 0.f;
 	float CalmTimer = 0.f;
 	bool bChaosLogged = false;
 	// Koşucu kovalıyor mu ya da elektrik arızası var mı (OutWhy: log için sebep)
 	bool IsChaos(const TCHAR*& OutWhy) const;
-	void StartFlinch();
+	void StartFlinch(bool bCameraFlash = false);
 	bool IsLitByPlayerFlashlight() const;
 
 public:
 	ANLDrowned* GetDrowned() const { return Drowned; }
+	// Bir kameraya geliyor ya da önünde duruyor (Lurker aynı anda belirmesin)
+	bool IsAtCamera() const { return State == ENLDrownedState::Arriving || State == ENLDrownedState::Watching || State == ENLDrownedState::Flinching; }
+	// --- Tek gecelik oynanış (NLNightScript): kendi zamanlayıcısı durur, yalnız çağrılınca gelir ---
+	void SetScripted(int32 Misses);
+	// CamIndex < 0: rastgele. bHarmless: bakar ve gider, kaçırma sayılmaz
+	void ScriptAppear(int32 CamIndex, float Reaction, bool bHarmless);
+	bool IsScriptIdle() const;
+	int32 GetRepelCount() const { return RepelCount; }
 	// Test: hemen bir kamerada belir (Index < 0: rastgele)
 	void DebugAppear(int32 Index);
+	// Test: yürümeden doğrudan kameranın önünde durur
+	void DebugStand(int32 Index);
+	void DebugAttack() { StartAttack(); }
 	// Sabit bir ışık (ör. duvardaki anahtarın yaktığı dış lamba) Drowned'a vurursa kaçırır. Kaçırdıysa true.
 	bool RepelByLight(const FVector& From, const FVector& Direction, float Range, float HalfAngleDeg, const AActor* IgnoreActor);
 private:

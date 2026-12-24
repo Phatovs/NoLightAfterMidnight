@@ -4,6 +4,10 @@
 #include "NLPlayerCharacter.h"
 #include "NLSecurityDesk.h"
 #include "NLSecurityCamera.h"
+#include "NLDrownedDirector.h"
+#include "NLRunner.h"
+#include "NLMotherHouse.h"
+#include "NLPowerSubsystem.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "Components/AudioComponent.h"
@@ -118,6 +122,9 @@ ANLPlayerCharacter* ANLLurker::GetPlayer() const
 void ANLLurker::SetState(ENLLurkerState NewState, float Timer)
 {
 	State = NewState;
+	// Tek gecelik oynanış: sırasını NLNightScript verir
+	if (NewState != ENLLurkerState::Waiting) bScriptPending = false;
+	else if (bScripted) Timer = bScriptPending ? FMath::Min(Timer, 2.f) : 1.0e9f;
 	StateTimer = Timer;
 	AimTimer = 0.f;
 	UE_LOG(LogTemp, Log, TEXT("NLLurker: state %d (timer %.1f) cam=%d hits=%d at %.1f s"), int32(NewState), Timer, CameraIndex, Hits, GetWorld()->GetTimeSeconds());
@@ -178,6 +185,12 @@ void ANLLurker::Tick(float DeltaSeconds)
 		{
 			const ANLPlayerCharacter* Player = GetPlayer();
 			if (bAppearOnlyWhenSeated && !(Player && Player->IsAtMonitor())) { StateTimer = 1.f; break; }
+			if (bWaitForOtherThreats)
+			{
+				bool bDrowned = false;
+				for (TActorIterator<ANLDrownedDirector> It(GetWorld()); It; ++It) bDrowned |= It->IsAtCamera();
+				if (bDrowned || IsOtherThreatActive()) { StateTimer = 2.f; break; }
+			}
 			AppearNow();
 		}
 		break;
@@ -195,11 +208,7 @@ void ANLLurker::Tick(float DeltaSeconds)
 			const int32 Old = CameraIndex;
 			// Başka bir kamera (tek kamera varsa diğer köşe)
 			int32 NewCam = Num > 1 ? (Old + FMath::RandRange(1, Num - 1)) % Num : 0;
-			bool bPlaced = false;
-			for (int32 Try = 0; Try < Num && !bPlaced; ++Try)
-			{
-				bPlaced = PlaceAtCamera((NewCam + Try) % Num, FMath::RandBool() ? 1 : -1);
-			}
+			const bool bPlaced = PlaceAtAnyCamera(NewCam);
 			if (!bPlaced) { SetState(ENLLurkerState::Relocating, 1.f); break; }
 			ShowBody(true);
 			PlayAnim(IdleAnimation, true);
@@ -213,16 +222,20 @@ void ANLLurker::Tick(float DeltaSeconds)
 	}
 }
 
+void ANLLurker::ScriptAppear(int32 InHits, float Seconds)
+{
+	HitsToBanish = FMath::Max(InHits, 1);
+	TimePerLocation = Seconds;
+	bScriptPending = true;
+	SetState(ENLLurkerState::Waiting, 0.f);
+}
+
 void ANLLurker::AppearNow(int32 CamIndex)
 {
 	if (!Desk || Desk->GetCameras().Num() == 0) return;
 	const int32 Num = Desk->GetCameras().Num();
 	const int32 First = Desk->GetCameras().IsValidIndex(CamIndex) ? CamIndex : FMath::RandRange(0, Num - 1);
-	bool bPlaced = false;
-	for (int32 Try = 0; Try < Num && !bPlaced; ++Try)
-	{
-		bPlaced = PlaceAtCamera((First + Try) % Num, FMath::RandBool() ? 1 : -1);
-	}
+	const bool bPlaced = PlaceAtAnyCamera(First);
 	if (!bPlaced) { SetState(ENLLurkerState::Waiting, 5.f); return; }
 	Hits = 0;
 	bFirstAppearance = false;
@@ -232,7 +245,21 @@ void ANLLurker::AppearNow(int32 CamIndex)
 	SetState(ENLLurkerState::Present);
 }
 
-bool ANLLurker::PlaceAtCamera(int32 CamIndex, int32 Side)
+bool ANLLurker::PlaceAtAnyCamera(int32 First)
+{
+	const int32 Num = Desk->GetCameras().Num();
+	for (const bool bAnyHeight : { false, true })
+	{
+		for (int32 Try = 0; Try < Num; ++Try)
+		{
+			const int32 Side = FMath::RandBool() ? 1 : -1;
+			if (PlaceAtCamera((First + Try) % Num, Side, bAnyHeight) || PlaceAtCamera((First + Try) % Num, -Side, bAnyHeight)) return true;
+		}
+	}
+	return false;
+}
+
+bool ANLLurker::PlaceAtCamera(int32 CamIndex, int32 Side, bool bAnyHeight)
 {
 	ANLSecurityCamera* Cam = Desk && Desk->GetCameras().IsValidIndex(CamIndex) ? Desk->GetCameras()[CamIndex].Get() : nullptr;
 	if (!Cam) return false;
@@ -243,8 +270,10 @@ bool ANLLurker::PlaceAtCamera(int32 CamIndex, int32 Side)
 	Params.AddIgnoredActor(Cam);
 	if (APawn* P = UGameplayStatics::GetPlayerPawn(this, 0)) Params.AddIgnoredActor(P);
 	const float EyeAbove = EyePoint->GetRelativeLocation().Z;
+	// Kamera dikeyde dönmez: göz kadrajın üstünde / altında kalırsa oyuncu onu göremez
+	const float MaxPitch = bAnyHeight ? 90.f : FMath::RadiansToDegrees(FMath::Atan(FMath::Tan(FMath::DegreesToRadians(Cam->GetViewFOV() * 0.5f)) * 9.f / 16.f)) * 0.7f;
 
-	for (int32 Attempt = 0; Attempt < 8; ++Attempt)
+	for (int32 Attempt = 0; Attempt < 24; ++Attempt)
 	{
 		// Köşe: kamera ancak o yana dönünce nişangahla gözü yakalayabilir
 		const float Frac = FMath::FRandRange(CornerYawFraction.X, CornerYawFraction.Y);
@@ -261,6 +290,7 @@ bool ANLLurker::PlaceAtCamera(int32 CamIndex, int32 Side)
 		const float BestGround = GroundHit.ImpactPoint.Z;
 		const FVector P = Q;
 		const FVector Eye(P.X, P.Y, BestGround + EyeAbove);
+		if (FMath::Abs(FRotator::NormalizeAxis((Eye - ViewLoc).Rotation().Pitch - Base.Pitch)) > MaxPitch) continue;
 		// Kamera gözü görebilmeli
 		FHitResult Block;
 		if (GetWorld()->LineTraceSingleByChannel(Block, ViewLoc, Eye, ECC_Visibility, Params)) continue;
@@ -278,9 +308,32 @@ bool ANLLurker::PlaceAtCamera(int32 CamIndex, int32 Side)
 	return false;
 }
 
+bool ANLLurker::IsOtherThreatActive() const
+{
+	for (TActorIterator<ANLRunner> It(GetWorld()); It; ++It) { if (It->IsChasing()) return true; }
+	for (TActorIterator<ANLMotherHouse> It(GetWorld()); It; ++It)
+	{
+		if (It->GetState() == ENLMotherState::Crying || It->GetState() == ENLMotherState::Attacking) return true;
+	}
+	// Elektrik yokken kameralar kapalı: oyuncunun yapabileceği bir şey yok
+	const UNLPowerSubsystem* Power = GetWorld()->GetSubsystem<UNLPowerSubsystem>();
+	return Power && (Power->GetGenerator() || Power->GetFuseBox()) && !Power->HasPower();
+}
+
 void ANLLurker::TickPresent(float DeltaSeconds)
 {
-	AttackTimer -= DeltaSeconds;
+	const bool bHeld = bWaitForOtherThreats && IsOtherThreatActive();
+	if (bHeld != bHeldLogged)
+	{
+		bHeldLogged = bHeld;
+		UE_LOG(LogTemp, Log, TEXT("NLLurker: attack timer %s (%.1f s left)"), bHeld ? TEXT("paused, another threat is active") : TEXT("running again"), AttackTimer);
+	}
+	if (!bHeld)
+	{
+		const ANLPlayerCharacter* Pl = GetPlayer();
+		const bool bAtDesk = Pl && Pl->IsAtMonitor();
+		if (bAtDesk || AttackTimer > MinTimeAfterReturn) AttackTimer -= DeltaSeconds;
+	}
 	if (AttackTimer <= 0.f)
 	{
 		StartAttack();

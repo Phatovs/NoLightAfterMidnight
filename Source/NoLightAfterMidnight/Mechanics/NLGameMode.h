@@ -25,6 +25,10 @@ public:
 	UFUNCTION(BlueprintPure, Category = "NL|Game") float GetDayProgress() const { return DayLengthSeconds > 0.f ? 1.f - DayTimeRemaining / DayLengthSeconds : 1.f; }
 	UFUNCTION(BlueprintPure, Category = "NL|Game") bool IsDayActive() const { return bDayActive && !bGameOver; }
 	UFUNCTION(BlueprintPure, Category = "NL|Game") bool IsGameOver() const { return bGameOver; }
+	// 7. gece bitti: bitiş yazısı ekranda, birazdan ana menü (bu sırada oyuncu ölmez)
+	UFUNCTION(BlueprintPure, Category = "NL|Game") bool IsGameWon() const { return bGameWon; }
+	float GetEndingDuration() const { return EndingDuration; }
+	class ANLNightScript* GetNightScript() const { return NightScript; }
 
 	// ScreenDelay: jumpscare animasyonu bitsin diye game over ekranı bu kadar sonra açılır
 	UFUNCTION(BlueprintCallable, Category = "NL|Game")
@@ -78,6 +82,7 @@ public:
 	UPROPERTY(BlueprintAssignable, Category = "NL|Game") FNLOnSimpleEvent OnGameWon;
 
 protected:
+	virtual void StartPlay() override;
 	virtual void BeginPlay() override;
 
 	// Gün süresi: 10 dakika
@@ -88,12 +93,16 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Game") float DayTransitionDuration = 5.f;
 	// Game over ekranından sonra seviye yeniden başlar
 	UPROPERTY(EditAnywhere, Category = "NL|Game") float RestartDelay = 6.f;
+	// Bitiş ekranı: kararma + yazı bu kadar sürer, sonra ana menü açılır (sn)
+	UPROPERTY(EditAnywhere, Category = "NL|Game", meta = (ClampMin = "4")) float EndingDuration = 11.f;
 	// Oyun başında NavMesh'i bir kez tam kur (Runner'ın yol bulması için). Level'de önceden kurulmuş NavMesh varsa kapatılabilir.
 	UPROPERTY(EditAnywhere, Category = "NL|Game") bool bBuildNavMeshOnStart = true;
 	// Level'de yoksa ses atmosferi yöneticisini (ANLAmbienceDirector) oluştur
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") bool bSpawnAmbience = true;
 	// Level'de yoksa hava durumu yöneticisini (ANLWeatherDirector: yağmurlu geceler) oluştur
 	UPROPERTY(EditAnywhere, Category = "NL|Game") bool bSpawnWeather = true;
+	// Oyun hep gece: gündüz ışıklı bir level açılırsa görüntü geceye çevrilir (NLNight). MechanicsShowcase deneme odasıdır, aydınlık kalır.
+	UPROPERTY(EditAnywhere, Category = "NL|Game") bool bAlwaysNight = true;
 	// Level'de ANLIntroDirector varsa oyun botla rıhtıma yanaşma sinematiğiyle açılır (ölüp yeniden başlayınca oynamaz)
 	UPROPERTY(EditAnywhere, Category = "NL|Game") bool bPlayIntro = true;
 	// Rıhtımdan deniz fenerine giden patikaya yanan fenerli direkler + tabela (NLGuideLanterns)
@@ -107,9 +116,13 @@ protected:
 
 private:
 	int32 CurrentDay = 0;
+	// Tek gecelik oynanış (Project Settings > NL Single Night); boşsa 7 gecelik oyun
+	UPROPERTY(Transient) TObjectPtr<class ANLNightScript> NightScript;
+	bool WantsSingleNight() const;
 	float DayTimeRemaining = 0.f;
 	bool bDayActive = false;
 	bool bGameOver = false;
+	bool bGameWon = false;
 	FTimerHandle TransitionTimer;
 	FTimerHandle GameOverTimer;
 
@@ -118,6 +131,7 @@ private:
 	void StartDay(int32 Day);
 	void BeginIntroOrDay();
 	void EndDay();
+	void WinGame();
 	void ShowGameOverScreen(ENLGameOverReason Reason);
 	void RestartLevel();
 };

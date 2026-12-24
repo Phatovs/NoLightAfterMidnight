@@ -4,19 +4,29 @@
 #include "NLRunner.h"
 #include "NLFuseBox.h"
 #include "NLGenerator.h"
+#include "NLSaboteur.h"
 #include "NLAmbienceDirector.h"
 #include "NLWeatherDirector.h"
+#include "NLNight.h"
+#include "NLNightScript.h"
+#include "Engine/GameViewportClient.h"
 #include "NLIntroDirector.h"
 #include "NLGuideLanterns.h"
 #include "NLGameSubsystem.h"
 #include "NLSecurityDesk.h"
 #include "NLShowcaseSign.h"
+#include "NLMother.h"
+#include "NLSaboteur.h"
+#include "GameFramework/CharacterMovementComponent.h"
 #include "Components/AudioComponent.h"
 #include "EngineUtils.h"
 #include "Kismet/GameplayStatics.h"
 #include "TimerManager.h"
 #include "GameFramework/WorldSettings.h"
 #include "NavigationSystem.h"
+
+// Level'in tam yolu (/Game/Levels/MainLevel). Kısa adla açınca Unreal benzer adlı bir yedeği (MainLevel_Yedek_...) açabiliyor
+static FString LevelPath(const UWorld* W) { return UWorld::RemovePIEPrefix(W->GetOutermost()->GetName()); }
 
 ANLGameMode::ANLGameMode()
 {
@@ -31,6 +41,15 @@ ANLGameMode::ANLGameMode()
 	DefaultPawnClass = ANLPlayerCharacter::StaticClass();
 }
 
+void ANLGameMode::StartPlay()
+{
+	// Aktörler başlamadan önce: hava durumu sisin gece halini temel alsın
+	if (bAlwaysNight && !FParse::Param(FCommandLine::Get(), TEXT("NLKeepDaylight")) && !GetWorld()->GetMapName().Contains(TEXT("MechanicsShowcase"))) NLNight::Ensure(GetWorld());
+	// Masada otururken level değiştiyse dünya çizimi kapalı kalmasın
+	if (UGameViewportClient* VC = GetWorld()->GetGameViewport()) VC->bDisableWorldRendering = false;
+	Super::StartPlay();
+}
+
 void ANLGameMode::BeginPlay()
 {
 	Super::BeginPlay();
@@ -42,6 +61,9 @@ void ANLGameMode::BeginPlay()
 	{
 		DayLengthSeconds = CmdDayLength;
 	}
+
+	// Sabotajcıyı baştan oluştur: modeli ve dokuları ilk sabotajda değil şimdi yüklensin
+	GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]() { ANLSaboteur::Preload(GetWorld()); }));
 
 	AmbientAudio = UGameplayStatics::SpawnSound2D(this, AmbientLoop);
 
@@ -69,21 +91,40 @@ void ANLGameMode::BeginPlay()
 	}
 
 	// Rıhtımdan fenere yol gösteren fenerler (NavMesh kurulduktan sonra)
-	if (bGuideLanterns && !TActorIterator<ANLGuideLanterns>(GetWorld()))
+	if (bGuideLanterns)
 	{
+		// Level'de kendi ayarlarıyla (aralık, tabela yazısı, patika maskesi) bir tane duruyorsa o kullanılır
+		ANLGuideLanterns* Placed = TActorIterator<ANLGuideLanterns>(GetWorld()) ? *TActorIterator<ANLGuideLanterns>(GetWorld()) : nullptr;
 		ANLIntroDirector* Intro = TActorIterator<ANLIntroDirector>(GetWorld()) ? *TActorIterator<ANLIntroDirector>(GetWorld()) : nullptr;
 		ANLSecurityDesk* Desk = TActorIterator<ANLSecurityDesk>(GetWorld()) ? *TActorIterator<ANLSecurityDesk>(GetWorld()) : nullptr;
 		if (Intro && Desk)
 		{
-			if (ANLGuideLanterns* G = GetWorld()->SpawnActor<ANLGuideLanterns>(ANLGuideLanterns::StaticClass(), FTransform::Identity))
+			if (ANLGuideLanterns* G = Placed ? Placed : GetWorld()->SpawnActor<ANLGuideLanterns>(ANLGuideLanterns::StaticClass(), FTransform::Identity))
 			{
 				G->Build(Intro->GetActorLocation(), Desk->GetActorLocation());
 			}
 		}
 	}
 
+	if (WantsSingleNight())
+	{
+		TotalDays = 1;
+		DayLengthSeconds = GetDefault<UNLNightSettings>()->NightLength;
+		NightScript = GetWorld()->SpawnActor<ANLNightScript>(ANLNightScript::StaticClass(), FTransform::Identity);
+	}
+
 	// Diğer aktörler delegelere bağlansın diye 1 kare sonra: açılış sinematiği ya da doğrudan Gün 1
 	GetWorldTimerManager().SetTimerForNextTick([this]() { BeginIntroOrDay(); });
+}
+
+bool ANLGameMode::WantsSingleNight() const
+{
+	const TCHAR* Cmd = FCommandLine::Get();
+	if (!GetDefault<UNLNightSettings>()->bSingleNight || FParse::Param(Cmd, TEXT("NLSevenNights"))) return false;
+	// Test komutları (-ExecCmds) kendi olaylarını çağırır, sıra araya girmesin (-NLScript ile zorla)
+	if (FCString::Stristr(Cmd, TEXT("ExecCmds=")) && !FParse::Param(Cmd, TEXT("NLScript"))) return false;
+	// Mekanik vitrini ve masasız deneme level'leri hariç
+	return !TActorIterator<ANLShowcaseSign>(GetWorld()) && TActorIterator<ANLSecurityDesk>(GetWorld());
 }
 
 void ANLGameMode::BeginIntroOrDay()
@@ -116,6 +157,14 @@ void ANLGameMode::Tick(float DeltaSeconds)
 
 	if (!IsDayActive()) return;
 
+	if (NightScript && CurrentDay == 1)
+	{
+		// Süreyi olayların sırası belirler; saat ona uyar
+		DayTimeRemaining = DayLengthSeconds * (1.f - NightScript->GetClock());
+		if (NightScript->IsFinished()) EndDay();
+		else DayTimeRemaining = FMath::Max(DayTimeRemaining, 0.01f);
+		return;
+	}
 	DayTimeRemaining -= DeltaSeconds;
 	if (DayTimeRemaining <= 0.f)
 	{
@@ -131,12 +180,14 @@ void ANLGameMode::StartDay(int32 Day)
 	bDayActive = true;
 	UGameplayStatics::PlaySound2D(this, DayStartSound);
 	UE_LOG(LogTemp, Log, TEXT("NLGame: DAY %d started (%.0f s long)"), CurrentDay, DayLengthSeconds);
+	if (NightScript) NightScript->Begin();
 	OnDayStarted.Broadcast(CurrentDay);
 	// Kayıt: her gece başında (otomatik testler kaydı ezmesin)
 	// Mekanik vitrini (tabelalı level) de kaydı ezmesin
-	if (!FCString::Stristr(FCommandLine::Get(), TEXT("ExecCmds=")) && !TActorIterator<ANLShowcaseSign>(GetWorld()))
+	// Masası olmayan level (deneme haritası) de kayda geçmesin: CONTINUE boş haritayı açardı
+	if (!FCString::Stristr(FCommandLine::Get(), TEXT("ExecCmds=")) && !TActorIterator<ANLShowcaseSign>(GetWorld()) && TActorIterator<ANLSecurityDesk>(GetWorld()))
 	{
-		if (UNLGameSubsystem* Sub = UNLGameSubsystem::Get(this)) Sub->SaveProgress(CurrentDay, UGameplayStatics::GetCurrentLevelName(this));
+		if (UNLGameSubsystem* Sub = UNLGameSubsystem::Get(this)) Sub->SaveProgress(CurrentDay, LevelPath(GetWorld()));
 	}
 }
 
@@ -149,9 +200,7 @@ void ANLGameMode::EndDay()
 
 	if (CurrentDay >= TotalDays)
 	{
-		UGameplayStatics::PlaySound2D(this, WinSound);
-		OnGameWon.Broadcast();
-		if (UNLGameSubsystem* Sub = UNLGameSubsystem::Get(this)) Sub->DeleteProgress();
+		WinGame();
 		return;
 	}
 
@@ -159,9 +208,38 @@ void ANLGameMode::EndDay()
 	GetWorldTimerManager().SetTimer(TransitionTimer, [this, NextDay]() { StartDay(NextDay); }, DayTransitionDuration, false);
 }
 
+void ANLGameMode::WinGame()
+{
+	bGameWon = true;
+	UE_LOG(LogTemp, Log, TEXT("NLGame: all %d nights survived, back to the menu in %.0f s"), TotalDays, EndingDuration);
+	UGameplayStatics::PlaySound2D(this, WinSound);
+	if (AmbientAudio) AmbientAudio->FadeOut(3.f, 0.f);
+
+	// Sabah oldu: kovalayan / gelen canavar kalmasın
+	for (TActorIterator<ACharacter> It(GetWorld()); It; ++It)
+	{
+		if (!It->IsA<ANLRunner>() && !It->IsA<ANLMother>() && !It->IsA<ANLSaboteur>()) continue;
+		It->SetActorTickEnabled(false);
+		It->SetActorHiddenInGame(true);
+		It->SetActorEnableCollision(false);
+		It->GetCharacterMovement()->DisableMovement();
+		TInlineComponentArray<UAudioComponent*> Sounds(*It);
+		for (UAudioComponent* A : Sounds) A->FadeOut(1.f, 0.f);
+	}
+	if (ANLPlayerCharacter* P = Cast<ANLPlayerCharacter>(UGameplayStatics::GetPlayerPawn(this, 0))) P->BeginEnding();
+
+	OnGameWon.Broadcast();
+	UNLGameSubsystem* Sub = UNLGameSubsystem::Get(this);
+	if (Sub && !FCString::Stristr(FCommandLine::Get(), TEXT("ExecCmds="))) Sub->DeleteProgress();
+	GetWorldTimerManager().SetTimer(TransitionTimer, [this]()
+	{
+		if (UNLGameSubsystem* S = UNLGameSubsystem::Get(this)) S->GoToMainMenu(this);
+	}, EndingDuration, false);
+}
+
 void ANLGameMode::TriggerGameOver(ENLGameOverReason Reason, float ScreenDelay)
 {
-	if (bGameOver) return;
+	if (bGameOver || bGameWon) return;
 
 	bGameOver = true;
 	bDayActive = false;
@@ -184,7 +262,7 @@ void ANLGameMode::ShowGameOverScreen(ENLGameOverReason Reason)
 void ANLGameMode::RestartLevel()
 {
 	// Ölünce aynı gece baştan
-	UGameplayStatics::OpenLevel(this, FName(*UGameplayStatics::GetCurrentLevelName(this)), true, FString::Printf(TEXT("NLNoIntro?NLDay=%d"), FMath::Max(1, CurrentDay)));
+	UGameplayStatics::OpenLevel(this, FName(*LevelPath(GetWorld())), true, FString::Printf(TEXT("NLNoIntro?NLDay=%d"), FMath::Max(1, CurrentDay)));
 }
 
 void ANLGameMode::RequestRunnerChase(ANLPlayerCharacter* Target)
@@ -237,6 +315,8 @@ void ANLGameMode::NLDebugDayLength(float Seconds)
 void ANLGameMode::NLDebugEndDayIn(float Seconds)
 {
 	if (!bDayActive) return;
+	// Elle bitirme (F9): sıra bırakılır, düz saat işler
+	if (NightScript) { NightScript->Destroy(); NightScript = nullptr; }
 	DayTimeRemaining = FMath::Clamp(Seconds, 0.f, DayTimeRemaining);
 	UE_LOG(LogTemp, Log, TEXT("NLDebugEndDayIn: day ends in %.1f s"), DayTimeRemaining);
 }

@@ -1,4 +1,6 @@
 #include "NLMotherHouse.h"
+#include "NLBodyRigComponent.h"
+#include "NLCreatureLooks.h"
 #include "NLDefaults.h"
 #include "NLDrawer.h"
 #include "NLGameMode.h"
@@ -80,6 +82,14 @@ ANLMotherHouse::ANLMotherHouse()
 	ChildMesh->SetCollisionResponseToChannel(ECC_Visibility, ECR_Block);
 	ChildMesh->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPoseAndRefreshBones;
 
+	// Ölçeği ChildMesh'ten bağımsız (kendi boyuna göre), yeri ve sarsıntısı onunla aynı
+	ChildRig = CreateDefaultSubobject<UNLBodyRigComponent>(TEXT("ChildRig"));
+	ChildRig->SetupAttachment(ChildMesh);
+	ChildRig->SetUsingAbsoluteScale(true);
+	ChildRig->bHideHead = false;
+	ChildRig->SetCastShadow(true);
+	ChildRig->SetHiddenInGame(true);
+
 	CryAudio = CreateDefaultSubobject<UAudioComponent>(TEXT("CryAudio"));
 	CryAudio->SetupAttachment(ChildMesh);
 	CryAudio->SetRelativeLocation(FVector(0.f, 0.f, 150.f));   // ölçek 0.58: ~90 cm, ağız hizası
@@ -101,6 +111,15 @@ void ANLMotherHouse::BeginPlay()
 	Super::BeginPlay();
 
 	ChildMesh->SetRelativeScale3D(FVector(ChildScale));
+	bChildLook = ChildRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Child);
+	if (bChildLook)
+	{
+		ChildRig->SetDriver(ChildMesh);
+		FNLBodyPoseInput& In = ChildRig->GetPoseInput();
+		In.bHoldFlashlight = false;
+		In.bAnimatedArms = true;
+		In.IdleArmHold = 0.f;
+	}
 	if (CryLoop) CryAudio->SetSound(CryLoop);
 	// Konumlu: oyuncu sesten çocuğun yerini bulur, uzaklaştıkça kısılır ve boğuklaşır
 	{
@@ -144,6 +163,9 @@ void ANLMotherHouse::BeginPlay()
 
 	ResetEvent();
 	SetState(ENLMotherState::Inactive);
+
+	// Anneyi baştan oluştur: modeli ve dokuları saldırı anında değil şimdi yüklensin
+	GetWorldTimerManager().SetTimerForNextTick(FTimerDelegate::CreateWeakLambda(this, [this]() { ANLMother::GetOrSpawn(GetWorld()); }));
 }
 
 ANLPlayerCharacter* ANLMotherHouse::GetPlayer() const
@@ -177,6 +199,7 @@ float ANLMotherHouse::GetWorldDarkness(const UWorld* World)
 void ANLMotherHouse::SetState(ENLMotherState NewState, float Timer)
 {
 	State = NewState;
+	if (bScripted && NewState == ENLMotherState::Waiting) Timer = 1.0e9f;
 	StateTimer = Timer;
 	UE_LOG(LogNLMotherHouse, Log, TEXT("NLMotherHouse: state %d (timer %.1f) at %.1f s"), int32(NewState), Timer, GetWorld()->GetTimeSeconds());
 }
@@ -184,7 +207,9 @@ void ANLMotherHouse::SetState(ENLMotherState NewState, float Timer)
 void ANLMotherHouse::ShowChild(bool bShow)
 {
 	bChildShown = bShow;
-	ChildMesh->SetHiddenInGame(!bShow);
+	ChildMesh->SetHiddenInGame(!bShow || bChildLook);
+	ChildMesh->SetCastShadow(!bChildLook);
+	ChildRig->SetHiddenInGame(!bShow || !bChildLook);
 	ChildMesh->SetCollisionEnabled(bShow ? ECollisionEnabled::QueryOnly : ECollisionEnabled::NoCollision);
 	if (bShow && CryAnimation) ChildMesh->PlayAnimation(CryAnimation, true);
 }
@@ -213,6 +238,14 @@ bool ANLMotherHouse::CanStartNow() const
 	for (TActorIterator<ANLRunner> It(GetWorld()); It; ++It) { if (It->IsChasing()) return false; }
 	for (TActorIterator<ANLMother> It(GetWorld()); It; ++It) { if (It->IsAttacking()) return false; }
 	return true;
+}
+
+bool ANLMotherHouse::ScriptStart(int32 Count, float Seconds)
+{
+	TeddyCount = FMath::Clamp(Count, 1, 8);
+	TimeLimit = FMath::Max(Seconds, 5.f);
+	StartEventNow();
+	return State == ENLMotherState::Crying;
 }
 
 void ANLMotherHouse::StartEventNow()
@@ -526,6 +559,14 @@ void ANLMotherHouse::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 	UpdateDread(DeltaSeconds);
+	if (bChildLook)
+	{
+		// Kız ağlarken ağzı hıçkırır gibi açılıp kapanır
+		FNLBodyPoseInput& Cry = ChildRig->GetPoseInput();
+		const bool bCrying = bChildShown && State == ENLMotherState::Crying;
+		Cry.MouthTalk = bCrying ? 0.6f : 0.f;
+		Cry.MouthOpen = bCrying ? 0.3f + 0.26f * FMath::Sin(GetWorld()->GetTimeSeconds() * 2.6f) : 0.f;
+	}
 	UpdateWhispers(DeltaSeconds, TimeLimit > 0.f ? FMath::Clamp(1.f - TimeLeft / TimeLimit, 0.f, 1.f) : 1.f);
 
 	const ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>();
@@ -688,6 +729,7 @@ void ANLPlayerCharacter::NLDebugMother(int32 TestMode)
 	House->StartEventNow();
 	UE_LOG(LogTemp, Log, TEXT("NLTest mother: mode %d (0 start, 1 time runs out, 2 too close with empty hands, 3 find and give all teddies, 4 close while holding a teddy)"), TestMode);
 	At(0.5f, [Shot]() { Shot(TEXT("1 child crying")); });
+	At(TestMode == 3 ? 16.f : TestMode == 1 ? 24.f : 7.f, [this]() { if (APlayerController* PC = Cast<APlayerController>(GetController())) PC->ConsoleCommand(TEXT("quit")); });
 
 	if (TestMode == 1)
 	{
@@ -695,6 +737,13 @@ void ANLPlayerCharacter::NLDebugMother(int32 TestMode)
 		House->DebugSetTimeLeft(6.f);
 		At(3.5f, [Shot]() { Shot(TEXT("2 screen darkening")); });
 		At(6.6f, [Shot]() { Shot(TEXT("3 scream")); });
+		// Koşarak gelişi: oyuncu ona bakar
+		for (int32 i = 0; i < 480; ++i) At(6.1f + 0.033f * i, [this]()
+		{
+			for (TActorIterator<ANLMother> It(GetWorld()); It; ++It)
+				if (GetMode() != ENLPlayerMode::Dead && It->IsAttacking() && Controller) Controller->SetControlRotation((It->GetActorLocation() - FirstPersonCamera->GetComponentLocation()).Rotation());
+		});
+		for (int32 i = 0; i < 32; ++i) At(7.f + 0.5f * i, [Shot]() { Shot(TEXT("4 mother runs / grabs")); });
 	}
 	else if (TestMode == 2)
 	{
@@ -705,6 +754,7 @@ void ANLPlayerCharacter::NLDebugMother(int32 TestMode)
 	}
 	else if (TestMode == 3 || TestMode == 4)
 	{
+		// Kız yakından (elde ayıcıkla yaklaşınca güvenli)
 		// Her ayıcık: yanına git, al (elde), çocuğa git, ver. Mod 4: sadece ilkini alıp çocuğun dibinde bekler.
 		const int32 Rounds = TestMode == 4 ? 1 : 3;
 		for (int32 r = 0; r < Rounds; ++r)

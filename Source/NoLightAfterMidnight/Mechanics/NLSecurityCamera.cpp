@@ -1,6 +1,11 @@
 #include "NLSecurityCamera.h"
 #include "NLEnvKit.h"
 #include "NLDefaults.h"
+#include "NLDrowned.h"
+#include "NLSaboteur.h"
+#include "Components/PointLightComponent.h"
+#include "EngineUtils.h"
+#include "NavigationSystem.h"
 #include "NLPowerConsumerComponent.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/SpotLightComponent.h"
@@ -37,6 +42,9 @@ ANLSecurityCamera::ANLSecurityCamera()
 	// Gece görüşü görüntüsünde Lumen/DFAO farkı görünmez, kamerayı ucuzlatır
 	SceneCapture->ShowFlags.SetDistanceFieldAO(false);
 	SceneCapture->ShowFlags.SetVolumetricFog(false);
+	// Kare kare çizilir, geçmiş kareleri yok: zamansal AA yerine FXAA. Dönerken iz bırakmaz, kenarlar tırtıklı olmaz.
+	SceneCapture->ShowFlags.SetTemporalAA(false);
+	SceneCapture->ShowFlags.SetMotionBlur(false);
 
 	DefenseLight = CreateDefaultSubobject<USpotLightComponent>(TEXT("DefenseLight"));
 	DefenseLight->SetupAttachment(Root);
@@ -46,6 +54,17 @@ ANLSecurityCamera::ANLSecurityCamera()
 	DefenseLight->SetOuterConeAngle(40.f);
 	DefenseLight->SetInnerConeAngle(20.f);
 	DefenseLight->SetLightColor(FLinearColor(1.f, 0.96f, 0.88f));
+
+	InfraredLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("InfraredLight"));
+	InfraredLight->SetupAttachment(Root);
+	InfraredLight->SetUsingAbsoluteLocation(true);
+	InfraredLight->SetIntensityUnits(ELightUnits::Candelas);
+	InfraredLight->SetIntensity(0.f);
+	InfraredLight->SetAttenuationRadius(650.f);
+	InfraredLight->SetCastShadows(false);
+	// Sadece yaratıkları aydınlatır (ışık kanalı 1): zeminde parlak leke bırakmaz
+	InfraredLight->SetLightingChannels(false, true, false);
+	InfraredLight->SetVisibility(false);
 
 	DrownedSpawnPoint = CreateDefaultSubobject<UArrowComponent>(TEXT("DrownedSpawnPoint"));
 	DrownedSpawnPoint->SetupAttachment(Root);
@@ -84,19 +103,110 @@ void ANLSecurityCamera::SetupFromModel(const UStaticMeshComponent* Model, const 
 	CameraMesh->SetRelativeTransform(ModelWorld.GetRelativeTransform(GetActorTransform()));
 }
 
+bool ANLSecurityCamera::ProjectToFeed(const FVector& Point, FVector2D& Out) const
+{
+	const FVector Local = GetBaseViewRotation().UnrotateVector(Point - SceneCapture->GetComponentLocation());
+	if (Local.X < 50.f) return false;
+	const float HalfH = FMath::Tan(FMath::DegreesToRadians(SceneCapture->FOVAngle * 0.5f));
+	Out = FVector2D(Local.Y / (Local.X * HalfH), Local.Z / (Local.X * HalfH * 9.f / 16.f));
+	return true;
+}
+
+float ANLSecurityCamera::GetSeenShare(const TArray<FVector>& Path, bool& bStartSeen, const AActor* Ignore) const
+{
+	bStartSeen = false;
+	int32 Seen = 0, Total = 0;
+	for (int32 i = 1; i < Path.Num(); ++i)
+	{
+		const int32 Steps = FMath::Max(1, FMath::CeilToInt(FVector::Dist(Path[i - 1], Path[i]) / 80.f));
+		for (int32 k = 0; k < Steps; ++k)
+		{
+			const bool bSeen = CanSee(FMath::Lerp(Path[i - 1], Path[i], float(k) / Steps) + FVector(0.f, 0.f, 130.f), Ignore, 3000.f);
+			if (Total == 0) bStartSeen = bSeen;
+			Seen += bSeen ? 1 : 0;
+			++Total;
+		}
+	}
+	return Total > 0 ? float(Seen) / Total : 0.f;
+}
+
 void ANLSecurityCamera::PlaceDrownedSpawn(const AActor* Ignore)
 {
-	const FVector P = GetActorLocation();
+	// Kameranın eğimi de hesaba katılır: boydan boya göründüğü, önü açık, yürüyerek gelebileceği en iyi yer seçilir
+	const FVector Eye = SceneCapture->GetComponentLocation();
 	const FVector F = GetActorForwardVector().GetSafeNormal2D();
 	FCollisionQueryParams Q(SCENE_QUERY_STAT(NLCamGround), false, this);
 	Q.AddIgnoredActor(Ignore);
-	// Önü boşluğa / denize bakıyorsa daha yakın bir yer dene
-	for (const float Dist : { 650.f, 500.f, 350.f, 800.f })
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+
+	struct FSpot { FVector Ground; float Score; FVector2D Head, Feet; };
+	TArray<FSpot> Spots;
+	for (int32 Yaw = -28; Yaw <= 28; Yaw += 4)
 	{
-		const FVector X = P + F * Dist;
+		const FVector Dir = F.RotateAngleAxis(Yaw, FVector::UpVector);
+		const FVector Side = FVector::CrossProduct(FVector::UpVector, Dir);
+		for (float Dist = 280.f; Dist <= 800.f; Dist += 40.f)
+		{
+			const FVector X = Eye + Dir * Dist;
+			FHitResult Hit;
+			if (!GetWorld()->LineTraceSingleByChannel(Hit, X + FVector(0.f, 0.f, 20.f), X - FVector(0.f, 0.f, 1500.f), ECC_Visibility, Q)) continue;
+			const FVector G = Hit.ImpactPoint;
+			if (G.Z < 120.f || Hit.ImpactNormal.Z < 0.75f) continue;
+			// Kutunun, jeneratörün üstü olmaz: yürünen zemin olmalı
+			FNavLocation OnNav;
+			if (Nav && !Nav->ProjectPointToNavigation(G, OnNav, FVector(35.f, 35.f, 60.f))) continue;
+
+			auto Shows = [&](const FVector& P, FVector2D& Out)
+			{
+				FHitResult Block;
+				return ProjectToFeed(P, Out) && FMath::Abs(Out.X) < 0.92f && FMath::Abs(Out.Y) < 0.92f
+					&& !GetWorld()->LineTraceSingleByChannel(Block, Eye + (P - Eye).GetSafeNormal() * 40.f, P, ECC_Visibility, Q);
+			};
+			FSpot S{ G, 0.f };
+			FVector2D V;
+			const FVector Up = FVector::UpVector;
+			if (!Shows(G + Up * 175.f, S.Head) || !Shows(G + Up * 135.f, V) || !Shows(G + Up * 95.f, V)) continue;
+			if (Shows(G + Up * 50.f, V)) S.Score += 2.f;
+			if (Shows(G + Up * 12.f, S.Feet)) S.Score += 3.f;
+			// Kollarını açınca duvara girmesin, bir şeyin arkasında kalmasın
+			for (const float K : { -60.f, 60.f }) if (Shows(G + Up * 130.f + Side * K, V)) S.Score += 1.f;
+			FHitResult Wall;
+			for (const FVector& Out : { Side * 75.f, Side * -75.f, Dir * 110.f, Dir * -75.f })
+				if (GetWorld()->LineTraceSingleByChannel(Wall, G + Up * 100.f, G + Up * 100.f + Out, ECC_Visibility, Q)) S.Score -= 1.5f;
+			// Ortaya yakın ve büyük; sağdaki kamera haritası üstünü örtmesin
+			S.Score -= FMath::Abs(S.Head.X) * 2.5f + (S.Head.X > 0.35f ? 3.f : 0.f);
+			S.Score -= FMath::Abs(FVector::Dist(Eye, G + Up * 100.f) - 430.f) / 90.f;
+			// Ayaklar görüntünün en altına (yazıların arkasına) sıkışmasın
+			S.Score -= FMath::Max(0.f, -0.72f - S.Feet.Y) * 14.f;
+			Spots.Add(S);
+		}
+	}
+	Spots.Sort([](const FSpot& A, const FSpot& B) { return A.Score > B.Score; });
+	for (int32 i = 0; i < Spots.Num(); ++i)
+	{
+		const FSpot& S = Spots[i];
+		// Kopuk zemin parçasına yürüyerek gelemez
+		float Reach = Nav ? 0.f : 1000.f;
+		for (int32 k = 0; k < 10 && Reach < 500.f; ++k)
+		{
+			FNavLocation R;
+			if (Nav->GetRandomReachablePointInRadius(S.Ground, 1200.f, R)) Reach = FMath::Max(Reach, float(FVector::Dist2D(R.Location, S.Ground)));
+		}
+		if (Reach < 500.f) continue;
+		DrownedSpawnPoint->SetWorldLocationAndRotation(S.Ground + FVector(0.f, 0.f, 90.f), (Eye - S.Ground).GetSafeNormal2D().Rotation());
+		UE_LOG(LogTemp, Log, TEXT("NLSecurityCamera: %s drowned spot %.0f cm away, on screen head (%.2f %.2f) feet (%.2f %.2f), score %.1f, option %d of %d"),
+			*CameraName.ToString(), FVector::Dist2D(Eye, S.Ground), S.Head.X, S.Head.Y, S.Feet.X, S.Feet.Y, S.Score, i + 1, Spots.Num());
+		return;
+	}
+
+	// Uygun yer yok (NavMesh yoksa ya da önü kapalıysa): eskisi gibi tam önüne
+	for (const float Dist : { 450.f, 550.f, 350.f, 650.f, 800.f })
+	{
+		const FVector X = GetActorLocation() + F * Dist;
 		FHitResult Hit;
 		if (!GetWorld()->LineTraceSingleByChannel(Hit, X + FVector(0.f, 0.f, 50.f), X - FVector(0.f, 0.f, 4000.f), ECC_Visibility, Q) || Hit.ImpactPoint.Z < 120.f) continue;
 		DrownedSpawnPoint->SetWorldLocationAndRotation(Hit.ImpactPoint + FVector(0.f, 0.f, 90.f), (-F).Rotation());
+		UE_LOG(LogTemp, Warning, TEXT("NLSecurityCamera: %s has no fully visible spot, using %.0f cm straight ahead"), *GetNameSafe(this), Dist);
 		return;
 	}
 	UE_LOG(LogTemp, Warning, TEXT("NLSecurityCamera: %s has no ground in front of it"), *GetNameSafe(this));
@@ -118,6 +228,8 @@ void ANLSecurityCamera::ApplyCCTVLook()
 	PP.ColorSaturation = FVector4(1.f, 1.f, 1.f, CCTVSaturation);
 	PP.bOverride_ColorContrast = true;
 	PP.ColorContrast = FVector4(1.f, 1.f, 1.f, CCTVContrast);
+	PP.bOverride_ColorGamma = true;
+	PP.ColorGamma = FVector4(1.f, 1.f, 1.f, CCTVGamma);
 	PP.bOverride_ColorGain = true;
 	PP.ColorGain = FVector4(CCTVTint.R, CCTVTint.G, CCTVTint.B, 1.f);
 	// Gece görüşü kendi pozlamasını yapar: dünyadaki karanlık/sabit pozlama ayarı kamera görüntüsünü karartmasın
@@ -146,6 +258,7 @@ void ANLSecurityCamera::ApplyCCTVLook()
 void ANLSecurityCamera::Tick(float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
+	UpdateInfrared();
 	TickFeed(DeltaSeconds);
 
 	// Kontrol bırakıldıysa (başka kameraya geçildi / oyuncu kalktı) kendiliğinden ortaya döner
@@ -154,7 +267,7 @@ void ANLSecurityCamera::Tick(float DeltaSeconds)
 		const float Step = ReturnSpeed * DeltaSeconds;
 		PanYaw = FMath::Abs(PanYaw) <= Step ? 0.f : PanYaw - FMath::Sign(PanYaw) * Step;
 		ApplyPan();
-		if (bFeedActive && PowerConsumer->IsPowered()) SceneCapture->CaptureScene();
+		CaptureCooldown = 0.f;   // çizimi TickFeed yapar: aynı karede iki kez çizilmesin
 	}
 
 	// Parazit: yazan yoksa hızla söner; yanma efekti süresi
@@ -252,6 +365,44 @@ void ANLSecurityCamera::TickFeed(float DeltaSeconds)
 	}
 }
 
+void ANLSecurityCamera::UpdateInfrared()
+{
+	const AActor* Best = nullptr;
+	if (bControlled && InfraredIntensity > 0.f && PowerConsumer->IsPowered())
+	{
+		const FVector Eye = SceneCapture->GetComponentLocation();
+		float BestDist = 2500.f;
+		auto Try = [&](const AActor* A)
+		{
+			const FVector To = A->GetActorLocation() - Eye;
+			const float D = To.Size();
+			if (D < BestDist && FVector::DotProduct(To / FMath::Max(D, 1.f), SceneCapture->GetForwardVector()) > 0.6f) { BestDist = D; Best = A; }
+		};
+		for (TActorIterator<ANLDrowned> It(GetWorld()); It; ++It) if (It->IsShown()) Try(*It);
+		for (TActorIterator<ANLSaboteur> It(GetWorld()); It; ++It) if (It->IsBusy()) Try(*It);
+	}
+	InfraredLight->SetVisibility(Best != nullptr);
+	if (!Best) return;
+	const FVector L = Best->GetActorLocation();
+	const FVector ToCam = (SceneCapture->GetComponentLocation() - L).GetSafeNormal2D();
+	InfraredLight->SetWorldLocation(L + ToCam * 230.f + FVector(0.f, 0.f, 35.f));
+	InfraredLight->SetIntensity(InfraredIntensity);
+}
+
+bool ANLSecurityCamera::CanSee(const FVector& Point, const AActor* Ignore, float Range) const
+{
+	const FVector Eye = SceneCapture->GetComponentLocation();
+	const FVector To = Point - Eye;
+	if (To.Size() > Range) return false;
+	const FVector Local = GetBaseViewRotation().UnrotateVector(To);
+	const float HalfH = FMath::Tan(FMath::DegreesToRadians(SceneCapture->FOVAngle * 0.5f)) * 0.9f;
+	if (Local.X < 100.f || FMath::Abs(Local.Y) > Local.X * HalfH || FMath::Abs(Local.Z) > Local.X * HalfH * 9.f / 16.f) return false;
+	FHitResult Hit;
+	FCollisionQueryParams Q(SCENE_QUERY_STAT(NLCamSee), false, this);
+	if (Ignore) Q.AddIgnoredActor(Ignore);
+	return !GetWorld()->LineTraceSingleByChannel(Hit, Eye + To.GetSafeNormal() * 40.f, Point, ECC_Visibility, Q);
+}
+
 bool ANLSecurityCamera::Flash()
 {
 	if (!PowerConsumer->IsPowered() || CooldownRemaining > 0.f)
@@ -292,7 +443,7 @@ void ANLSecurityCamera::Pan(float Direction, float DeltaSeconds)
 	ApplyPan();
 	PanActiveTimer = 0.1f;
 	if (PanMotorLoop && !PanAudio->IsPlaying()) PanAudio->Play();
-	if (bFeedActive) SceneCapture->CaptureScene();
+	CaptureCooldown = 0.f;   // çizimi TickFeed yapar: dönerken aynı karede iki kez çizilmesin
 }
 
 void ANLSecurityCamera::ApplyPan()

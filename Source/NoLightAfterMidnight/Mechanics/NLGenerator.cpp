@@ -403,6 +403,12 @@ void ANLGenerator::FinishRepair()
 	NotifyPowerChanged(true);
 }
 
+void ANLGenerator::ScriptBreakdown()
+{
+	TWeakObjectPtr<ANLGenerator> WeakThis(this);
+	if (!ANLSaboteur::RequestSabotage(GetWorld(), this, [WeakThis]() { if (WeakThis.IsValid()) WeakThis->BreakDown(); })) BreakDown();
+}
+
 void ANLGenerator::ScheduleNextBreakdown()
 {
 	BreakdownTimer = FMath::FRandRange(MinBreakdownInterval, FMath::Max(MinBreakdownInterval, MaxBreakdownInterval));

@@ -33,6 +33,9 @@ public:
 
 	ANLSecurityDesk();
 
+	// İlk gecenin hedef yazısı (sol üst): masanın bu level'de nerede olduğunu söyler
+	UPROPERTY(EditAnywhere, Category = "NL|Setup") FString ObjectiveText = TEXT("Get to the lighthouse.");
+
 	virtual void Interact(ANLPlayerCharacter* Player) override;
 	virtual FText GetInteractPrompt(const ANLPlayerCharacter* Player) const override;
 	// Oturma işareti sandalyenin üstünde

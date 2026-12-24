@@ -49,6 +49,10 @@ public:
 
 	// Hemen belirir (test için). CamIndex < 0: rastgele kamera
 	void AppearNow(int32 CamIndex = -1);
+	// Tek gecelik oynanış (NLNightScript): kendiliğinden belirmez
+	void SetScripted() { bScripted = true; }
+	void ScriptAppear(int32 InHits, float Seconds);
+	bool IsScriptIdle() const { return State == ENLLurkerState::Inactive || (State == ENLLurkerState::Waiting && !bScriptPending); }
 	// Test: bulunduğu yerde saldırıya kalan süre
 	void DebugSetTimeLeft(float Seconds) { AttackTimer = Seconds; }
 
@@ -81,6 +85,11 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Timing") float RelocateDelay = 1.2f;
 	// Sadece oyuncu masadayken ilk kez belirir (masadan uzaktayken sürpriz ölüm olmasın)
 	UPROPERTY(EditAnywhere, Category = "NL|Timing") bool bAppearOnlyWhenSeated = true;
+	// Aynı anda iki tehdit olmasın: Koşucu kovalarken, elektrik yokken, çocuk ağlarken / anne gelirken belirmez ve süresi durur;
+	// Boğulmuş kameradayken yeni belirmez
+	UPROPERTY(EditAnywhere, Category = "NL|Timing") bool bWaitForOtherThreats = true;
+	// Oyuncu masada değilken süre bu değerin altına inmez: masaya dönünce en az bu kadar vakti olur (sn)
+	UPROPERTY(EditAnywhere, Category = "NL|Timing") float MinTimeAfterReturn = 12.f;
 
 	// --- Kurallar ---
 	UPROPERTY(EditAnywhere, Category = "NL|Rules", meta = (ClampMin = "1")) int32 HitsToBanish = 3;
@@ -125,6 +134,8 @@ private:
 	float AimTimer = 0.f;
 	float PitchSlack = 0.f;   // kamera dikeyde dönmediği için göz tam hizada değilse bu kadar tolerans eklenir
 	int32 Hits = 0;
+	bool bScripted = false;
+	bool bScriptPending = false;
 	int32 CameraIndex = INDEX_NONE;
 	bool bFirstAppearance = true;
 	float JumpscareTimer = 0.f;
@@ -132,8 +143,12 @@ private:
 	FRotator JumpscareCamRot = FRotator::ZeroRotator;
 
 	void SetState(ENLLurkerState NewState, float Timer = 0.f);
+	// Bütün kameraları dener (First'ten başlayarak); önce gözün kadraja sığdığı yerler, hiç yoksa kısmen görünenler
+	bool PlaceAtAnyCamera(int32 First);
+	bool IsOtherThreatActive() const;
+	bool bHeldLogged = false;
 	void ShowBody(bool bShow);
-	bool PlaceAtCamera(int32 CamIndex, int32 Side);
+	bool PlaceAtCamera(int32 CamIndex, int32 Side, bool bAnyHeight = false);
 	void TickPresent(float DeltaSeconds);
 	void Burn();
 	void StartAttack();

@@ -27,6 +27,7 @@ class NOLIGHTAFTERMIDNIGHT_API UNLHUDWidget : public UUserWidget
 protected:
 	virtual TSharedRef<SWidget> RebuildWidget() override;
 	virtual void NativeConstruct() override;
+	virtual void NativeDestruct() override;
 	virtual void NativeTick(const FGeometry& MyGeometry, float InDeltaTime) override;
 
 	// --- Her zaman ---
@@ -74,7 +75,7 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") int32 FeedStartMonth = 3;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") int32 FeedStartDay = 12;
 	// Ekran karıncalanmasının yoğunluğu ve kare hızı
-	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float NoiseOpacity = 0.14f;
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float NoiseOpacity = 0.045f;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float NoiseFPS = 24.f;
 	// Kamera değişince çıkan parazit süresi
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") float SwitchStaticDuration = 0.35f;
@@ -108,6 +109,10 @@ protected:
 
 private:
 	float CenterMessageTimer = 0.f;
+	// Oyun sonu: siyaha kararma, üstünde bitiş yazısı; sonda yazı da söner
+	UPROPERTY(Transient) TObjectPtr<UWidget> EndingPanel;
+	float EndingTime = -1.f;
+	float EndingLength = 11.f;
 	bool bPersistentMessage = false;
 	TWeakObjectPtr<UObject> BoundFeedTexture;
 

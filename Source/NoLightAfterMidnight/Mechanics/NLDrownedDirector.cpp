@@ -7,6 +7,7 @@
 #include "NLPlayerCharacter.h"
 #include "NLFlashlightComponent.h"
 #include "NLRunner.h"
+#include "NLLurker.h"
 #include "NLGenerator.h"
 #include "NLFuseBox.h"
 #include "NLPowerSubsystem.h"
@@ -127,6 +128,21 @@ void ANLDrownedDirector::Tick(float DeltaSeconds)
 	StateTimer -= DeltaSeconds;
 	if (StateTimer > 0.f) return;
 
+	// Lurker bir kameradayken gelmez: iki kamera tehdidi üst üste binmesin
+	if (bHoldDuringChaos && (State == ENLDrownedState::Waiting || State == ENLDrownedState::Away))
+	{
+		for (TActorIterator<ANLLurker> It(GetWorld()); It; ++It)
+		{
+			if (It->GetState() == ENLLurkerState::Present || It->GetState() == ENLLurkerState::Relocating) { StateTimer = 3.f; return; }
+		}
+	}
+	// Yavaş yürür: hâlâ uzaklaşırken başka kamerada belirmesin
+	if ((State == ENLDrownedState::Waiting || State == ENLDrownedState::Away) && Drowned && Drowned->IsShown())
+	{
+		StateTimer = 0.5f;
+		return;
+	}
+
 	switch (State)
 	{
 	case ENLDrownedState::Waiting:   AppearAtRandomCamera();   break;
@@ -171,8 +187,35 @@ ANLSecurityCamera* ANLDrownedDirector::GetCurrentCamera() const
 
 void ANLDrownedDirector::SetState(ENLDrownedState NewState, float Duration)
 {
+	// Tek gecelik oynanışta kendiliğinden dönmez: sırasını NLNightScript verir
+	if (bScripted && (NewState == ENLDrownedState::Waiting || NewState == ENLDrownedState::Away))
+	{
+		NewState = ENLDrownedState::Waiting;
+		Duration = 1.0e9f;
+	}
 	State = NewState;
 	StateTimer = Duration;
+}
+
+void ANLDrownedDirector::SetScripted(int32 Misses)
+{
+	bScripted = true;
+	MissesBeforeAttack = FMath::Max(Misses, 1);
+	SetState(ENLDrownedState::Waiting, 0.f);
+}
+
+void ANLDrownedDirector::ScriptAppear(int32 CamIndex, float Reaction, bool bHarmless)
+{
+	bHarmlessVisit = bHarmless;
+	ReactionTime = Reaction;
+	CalmTimer = 0.f;
+	DebugAppear(CamIndex);
+	UE_LOG(LogTemp, Log, TEXT("NLDrowned: scripted visit at camera %d (%.0f s%s)"), CurrentCameraIndex + 1, Reaction, bHarmless ? TEXT(", harmless") : TEXT(""));
+}
+
+bool ANLDrownedDirector::IsScriptIdle() const
+{
+	return (State == ENLDrownedState::Waiting || State == ENLDrownedState::Inactive) && !(Drowned && Drowned->IsShown());
 }
 
 void ANLDrownedDirector::AppearAtRandomCamera()
@@ -194,7 +237,8 @@ void ANLDrownedDirector::AppearAtRandomCamera()
 
 	if (ANLSecurityCamera* Cam = GetCurrentCamera())
 	{
-		Drowned->ApproachTo(Cam->GetDrownedSpawnTransform());
+		Drowned->SetLookTarget(Cam->GetViewTransform().GetLocation());
+		Drowned->ApproachTo(Cam->GetDrownedSpawnTransform(), Cam);
 	}
 	// Önce koşarak gelir; varınca Watching (yol yoksa ApproachTo hemen belirtir)
 	SetState(ENLDrownedState::Arriving, MaxArriveTime);
@@ -207,11 +251,27 @@ void ANLDrownedDirector::DebugAppear(int32 Index)
 	if (Index >= 0 && Desk->GetCameras().IsValidIndex(Index))
 	{
 		CurrentCameraIndex = Index;
-		if (ANLSecurityCamera* Cam = GetCurrentCamera()) Drowned->ApproachTo(Cam->GetDrownedSpawnTransform());
+		if (ANLSecurityCamera* Cam = GetCurrentCamera())
+		{
+			Drowned->SetLookTarget(Cam->GetViewTransform().GetLocation());
+			Drowned->ApproachTo(Cam->GetDrownedSpawnTransform(), Cam);
+		}
 		SetState(ENLDrownedState::Arriving, MaxArriveTime);
 		FlashlightLitTime = 0.f;
 	}
 	else AppearAtRandomCamera();
+}
+
+void ANLDrownedDirector::DebugStand(int32 Index)
+{
+	if (!Desk || !Drowned || !Desk->GetCameras().IsValidIndex(Index)) return;
+	CurrentCameraIndex = Index;
+	EscapeCount = 0;
+	ANLSecurityCamera* Cam = GetCurrentCamera();
+	Drowned->SetLookTarget(Cam->GetViewTransform().GetLocation());
+	Drowned->SetWatchCamera(Cam);
+	Drowned->AppearAt(Cam->GetDrownedSpawnTransform());
+	SetState(ENLDrownedState::Watching, 60.f);
 }
 
 bool ANLDrownedDirector::RepelByLight(const FVector& From, const FVector& Direction, float Range, float HalfAngleDeg, const AActor* IgnoreActor)
@@ -258,14 +318,14 @@ bool ANLDrownedDirector::IsLitByPlayerFlashlight() const
 void ANLDrownedDirector::HandleCameraFlashed(ANLSecurityCamera* Camera)
 {
 	if ((State != ENLDrownedState::Watching && State != ENLDrownedState::Arriving) || Camera != GetCurrentCamera()) return;
-	StartFlinch();
+	StartFlinch(true);
 }
 
-void ANLDrownedDirector::StartFlinch()
+void ANLDrownedDirector::StartFlinch(bool bCameraFlash)
 {
 	// Önce elini yüzüne kapatır...
 	bFleePhase = false;
-	const float Duration = Drowned ? Drowned->PlayCoverFace() : 1.f;
+	const float Duration = Drowned ? Drowned->PlayCoverFace(bCameraFlash) : 1.f;
 	SetState(ENLDrownedState::Flinching, Duration);
 }
 
@@ -284,6 +344,7 @@ void ANLDrownedDirector::OnFlinchFinished()
 	// Geldiği hattan geri koşup kaybolur
 	if (Drowned) Drowned->RunOffAndVanish();
 	++EscapeCount;
+	++RepelCount;
 	MissCount = 0;
 
 	if (EscapeCount >= EscapesBeforeLeaving)
@@ -310,6 +371,13 @@ void ANLDrownedDirector::OnReactionTimeExpired()
 		UE_LOG(LogTemp, Log, TEXT("NLDrowned: light missed while the player is away from the desk -> not counted (%d / %d)"), MissCount, MissesBeforeAttack);
 		if (Drowned) Drowned->RunOffAndVanish();
 		SetState(ENLDrownedState::Waiting, RandomRelocateDelay() * 0.5f);
+		return;
+	}
+
+	if (bHarmlessVisit)
+	{
+		if (Drowned) Drowned->RunOffAndVanish();
+		SetState(ENLDrownedState::Waiting, RandomRelocateDelay());
 		return;
 	}
 

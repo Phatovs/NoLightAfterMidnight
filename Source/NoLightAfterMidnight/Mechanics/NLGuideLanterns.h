@@ -53,6 +53,15 @@ public:
 	// Alev dalgalanmasının gücü (0 = sabit ışık)
 	UPROPERTY(EditAnywhere, Category = "NL|Guide") float FlickerStrength = 1.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Guide") FString SignText = TEXT("LIGHTHOUSE  >");
+	// Dar ve basamaklı yollar (MainLevel): direk ancak yolla aynı yükseklikte, boş ve yolu kapatmayan yere dikilir; yer yoksa yol boyunca kaydırılır
+	// Bu kipte tabela gelen oyuncuya bakar ve ok kendiliğinden eklenir (Sign Text'e yalnız yer adı yazılır)
+	UPROPERTY(EditAnywhere, Category = "NL|Guide") bool bStrictPlacement = false;
+	// Elle konmuş sokak lambasına (SM_Light...) bu kadar yakına fener dikilmez (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Guide") float LampClearance = 500.f;
+	// Patika maskesi (Content/Data içinde, R kanalı): dünya XY'de [MaskMin, MaskMin + MaskSize] karesine yayılır
+	UPROPERTY(EditAnywhere, Category = "NL|Guide") FString MaskFile = TEXT("NLPathMask.png");
+	UPROPERTY(EditAnywhere, Category = "NL|Guide") float MaskMin = -4671.25f;
+	UPROPERTY(EditAnywhere, Category = "NL|Guide") float MaskSize = 9342.5f;
 
 	void Build(const FVector& Start, const FVector& Goal);
 
@@ -66,10 +75,8 @@ protected:
 	UPROPERTY() TArray<FNLGuideLamp> Lamps;
 
 private:
-	// Patika maskesi (R kanalı), dünya XY'de [MaskMin, MaskMin + MaskSize] karesine yayılır
 	TArray<uint8> Mask;
 	int32 MaskW = 0, MaskH = 0;
-	float MaskMin = -4671.25f, MaskSize = 9342.5f;
 	bool LoadMask();
 	float PathAt(const FVector& P) const;
 	// Yola dik doğrultuda (N) yolun iki kenarını bul; yol yoksa false

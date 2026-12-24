@@ -139,7 +139,7 @@ Test: `NLDebugFuseIn 4` + `NLDebugGeneratorIn 6` → şalter atar, jeneratör ar
 
 ## Runner: tamir hatası
 - Tamirde hata yapılınca Runner **uzakta** (oyuncudan 12–26 m, tercihen görmediği bir yerde) belirir ve oradan bir çığlık duyulur. Oyuncu **tamirden çıkana kadar bekler**, çıkınca koşmaya başlar.
-- Koşu hızı **250** (oyuncu 280): kaçılabilir, ama durursan ya da sıkışırsan yakalar. Ayarlar: NLRunner > **Chase Speed**, **Spawn Min / Max Distance**.
+- Koşu hızı **175** (oyuncu yürürken 280): yavaş ve hantal gelir ama hiç durmaz; durursan ya da sıkışırsan yakalar. Ayarlar: NLRunner > **Chase Speed**, **Spawn Min / Max Distance**.
 - Kovalama **süresiz**: Runner ancak oyuncu bir odaya girip kapıyı kapatınca (aşağıda "Saklanma kapısı") ya da oyuncuyu yakalayınca durur. İstersen NLRunner > **Chase Duration** ile süre koyabilirsin (0 = süresiz).
 - `NLDebugRunnerRepair`: tamir hatası senaryosunu baştan sona dener (log: `NLTest`).
 
@@ -180,7 +180,7 @@ Test: `NLDebugFuseIn 4` + `NLDebugGeneratorIn 6` → şalter atar, jeneratör ar
 - Test: `NLDebugDoor 1` (kontroller başarılı → Runner gider), `NLDebugDoor 0` (başarısız → kapı kırılır, jumpscare).
 
 ## Koşma ve stamina
-- **Shift** basılıyken koşulur: hız **480** (yürüme 280, Runner 250). Tam stamina ile ~**5,5 sn** koşulur.
+- **Shift** basılıyken koşulur: hız **480** (yürüme 280, Runner 175). Tam stamina ile ~**5,5 sn** koşulur.
 - Bırakınca ~0,9 sn sonra dolmaya başlar (dururken daha hızlı). Stamina **biterse** %30'a dolana kadar koşamazsın. Stamina azaldıkça nefes nefese kalma sesi duyulur.
 - **Stamina bitince:** derin, hırıltılı nefes sesi başlar (`breath_exhausted_loop`) ve ekran her nefeste **gri → normal → gri** atar (içe çekişte renk çekilir ve hafif kararır, verişte geri gelir). %30'a dolup tekrar koşabilir hale gelince yavaşça normale döner. Ayarlar: oyuncu > **Exhausted Breath Loop**, **Exhausted Breath Period** (1,1 sn, sesle aynı), **Exhausted Saturation** (0,08).
 - **Sıfırlama cezası:** stamina **tamamen biterse** bar **soluk gri** olur ve stamina **tamamen dolana kadar** daha yavaş dolar (normal hızın %45'i; oyuncu > **Depleted Regen Multiplier**). Bitmeden koşmayı bırakırsan normal hızda dolar. %30'dan sonra yine koşabilirsin ama yavaş dolma tam dolana kadar sürer.
@@ -420,7 +420,7 @@ Editör kapalıyken `-ExecutePythonScript` ile çalışır, önce `MainLevel_Yed
 - **Şarj istasyonu:** `SM_MLR_SarjIstasyonu` (`blender_mainlevel_sarj_istasyonu.py`, 1900 üçgen). Kutunun kaynağı Poly Haven "Power Box 01" (Rico Cilliers, Yann Kervran), CC0: https://polyhaven.com/a/power_box_01. Beşik, kablo ve gösterge betikte modellendi.
 - **Jeneratörün SPACE barı** üstündeki siyah levhada: `NLGenerator` > `bUseRepairPanel`, `RepairPanelTransform`, `RepairPanelSize`, `RepairPanelGlow`. Kapalıyken ya da levha görünmüyorken bar eskisi gibi ekranda çıkar. Süre ve zorluk değişmedi. Test: `NLDebugRepairPanel`.
 - **Jumpscare:** Runner ve Drowned uzaklık 55 > 50, atılma 16 > 19, sarsıntı 1.6 > 2.5; anne ve çocuk 52 > 49, 18 > 20, 2 > 3, yakalama çığlığı 0.8 > 1.0; Lurker 70 > 62, titreme 1.5 > 2.5, yeni sarsıntı 2.5; hepsinde 8 derecelik kısa görüş daralması. Sesler `nl_ses_guclendir.py` ile yükseltildi (ortalama +2 ile +5 dB, kırpılma yok). Test: `NLDebugScare 0..4` (Runner, Drowned, anne, çocuk, Lurker).
-- **Canavar modeli takmak:** Project Settings > Game > **NL Creature Looks**: Runner, Drowned, Mother, Saboteur için `Mesh` ve `Height`. Model, Epic mankeni kemik adlarını (pelvis, spine_01, head, thigh_l, upperarm_l...) kullanan bir Skeletal Mesh olmalı; Fab sayfasında "Rigged to Epic / UE4 / UE5 skeleton" yazanlar uyar. Animasyonlar, hız ve çarpışma aynı kalır. Çocuk ve Lurker bu listede yok; Lurker'ın kendi `SkeletalBody` yuvası var.
+- **Canavar modeli takmak:** Project Settings > Game > **NL Creature Looks**: Runner, Drowned, Mother, Saboteur ve Child (kız) için `Mesh` ve `Height`. Model, Epic mankeni kemik adlarını (pelvis, spine_01, head, thigh_l, upperarm_l...) kullanan bir Skeletal Mesh olmalı; Fab sayfasında "Rigged to Epic / UE4 / UE5 skeleton" yazanlar uyar. Animasyonlar, hız ve çarpışma aynı kalır. Lurker bu listede yok; onun kendi `SkeletalBody` yuvası var.
 
 ### MainLevel, dördüncü düzenleme: korku atmosferi (22.12.2026, `Scripts/nl_mainlevel_atmosfer.py`)
 
@@ -432,7 +432,7 @@ Editör kapalıyken `-ExecutePythonScript` ile çalışır, önce `MainLevel_Yed
 - **Ev:** iki sıcak tavan ışığı; biri ara sıra titrer. Bir ışığı titretmek için aktöre `NLFlicker` etiketi ver (`NLLampFlicker`).
 - **Fener:** `NLLighthouse_Huzme` dönen ışık huzmesi.
 - **Ağlama ve fısıltı sesleri:** kaynaklar ve lisanslar `CREDITS_AUDIO.md` içinde (hepsi CC0). Freesound asıl dosyalar için giriş istediğinden herkese açık yüksek kaliteli MP3 önizlemelerinden hazırlandı: `nl_ses_aglama_fisilti.py <wav klasörü> <çıktı klasörü>`.
-- **Kameralar:** `KAM_01_BACK_DOOR`, `KAM_02_LIGHTHOUSE`, `KAM_03_GENERATOR`, `KAM_04_FRONT_YARD`, `KAM_05_DOCK`; yerleri masadaki haritaya göre (kuzey yukarı, YOU = ev). Baştaki sayı sırayı belirler, ekranda çıkmaz. Aynı ad aktörün etiketinde (Tags) de durur: paketlenmiş oyunda ad oradan okunur. Elle taşıyabilir, çevirebilirsin; Boğulmuş kameranın 6,5 m önüne gelir, orası boş zemin olsun. Karanlıkta görüntü: masa > `AutoCameraNightBoost` (büyük = aydınlık, 0 = eski otomatik hali).
+- **Kameralar:** `KAM_01_BACK_DOOR`, `KAM_02_LIGHTHOUSE`, `KAM_03_GENERATOR`, `KAM_04_FRONT_YARD`, `KAM_05_DOCK`; yerleri masadaki haritaya göre (kuzey yukarı, YOU = ev). Baştaki sayı sırayı belirler, ekranda çıkmaz. Aynı ad aktörün etiketinde (Tags) de durur: paketlenmiş oyunda ad oradan okunur. Elle taşıyabilir, çevirebilirsin; Boğulmuş'un duracağı yer açıya göre kendiliğinden seçilir (4-5 m), önünde boş zemin olsun. Karanlıkta görüntü: masa > `AutoCameraNightBoost` (büyük = aydınlık, 0 = eski otomatik hali).
 - **Test:** `NLDebugCamFeeds` (beş kamera, ışıksız ve ışıklı), `NLDebugTour` (7. sütun `F` el feneri, `L` şimşek), `NLDebugPerf` (artık MainLevel'ı da ölçer, en uzun kareyi yazar), `NLDebugMother 3` (olay boyunca ağlama kesilmiyor mu). Açılışa `-NLQuiet` eklenirse sesler çalışır ama duyulmaz.
 
 ### MainLevel, mutfak düzeltmesi (22.12.2026, `Scripts/nl_mainlevel_ev4.py`)
@@ -440,3 +440,136 @@ Editör kapalıyken `-ExecutePythonScript` ile çalışır, önce `MainLevel_Yed
 - **Lavabo:** ortadaki siyah levha dolabın iç bölmesiydi, teknenin kapladığı yerden kesildi (`blender_mainlevel_mutfak.py`, `SM_MLK_Evye`).
 - **Buzdolabı:** sağdaki dikey kulp silindi. `MainLevel_Data/Mutfak/SM_ML_Buzdolabi`, V4 modelinin kopyasıdır (`blender_mainlevel_buzdolabi.py`); kulpun izleri doku kopyalarından silindi (`mainlevel_buzdolabi_dokusu.py`). V4 dosyaları değişmedi.
 - `nl_mainlevel_ev3.py` yeniden çalıştırılırsa ardından bunu da çalıştır: ev3 buzdolabına eski dokuları geri verir.
+
+### MainLevel, eksik mekanikler (23.12.2026, `Scripts/nl_mainlevel_eksikler.py`)
+
+Editör kapalıyken `-ExecutePythonScript` ile çalışır, önce `MainLevel_Yedek_<tarih>` alır, tekrar çalıştırılabilir; elle konan hiçbir aktörü taşımaz. Önceki hale dönmek: `Saved/NLMainLevel/Yedek_20261223_tur7` (level, kod, betikler).
+
+- **NEW GAME:** `NLGameSubsystem.h` > `GameLevel` = `/Game/Levels/MainLevel`. Kayıt artık level'in tam yolunu tutar: kısa adla açınca Unreal `MainLevel_Yedek_...` açabiliyordu. Paketleme ayarında `MapsToCook` listesi boş, yani bütün level'ler pakete girer; oraya bir liste yazılırsa MainLevel ve Lvl_MainMenu eklenmeli.
+- **Açılış:** `NLIntroDirector` > `Moored Ship` = `ML_Gemi`. Sinematikte senin gemin yanaşır, sonra koyduğun yerde bağlı kalır. Gemiyi taşırsan yanaşma yeri kendiliğinden değişir; pruvası karaya bakmalı. İniş yeri `Ship Stand`, rıhtım kamerası `Dock Camera`. Space, Enter ya da Esc geçer. Yalnız yeni oyunda oynar. `Moored Ship` boşsa eski tekne davranışı (oyuncuyu bırakıp gider).
+- **Yol fenerleri ve tabela:** `NLGuideLanterns`. Yerleri oyun başlarken hesaplanır, editörde görünmez. `Spacing` aralık, `Lamp Clearance` (500 cm): adı `SM_Light` ile başlayan bir modeli elle koyarsan o çevreye fener dikilmez. Yazı: `Sign Text`, ok kendiliğinden eklenir. Hepsini kapatmak: GameMode > `Guide Lanterns`.
+- **Lurker:** `NLLurker`. Yalnız gözü kadraja sığan yerlerde belirir. Koşucu kovalarken, elektrik yokken ve çocuk ağlarken süresi durur; masada değilken 12 sn'nin (`Min Time After Return`) altına inmez; Boğulmuş ile aynı anda kamerada olmaz.
+- **Toz:** `NLToz_Ev`, `NLToz_Ev2`, `NLToz_Depo` (`NLDustVolume`, `Density`).
+- **Sabotajcı:** dar yerde de (depo) panoya yürür, kapalı depo kapısını aralar. `NLDepo_KapiGecidi` deponun kapısını NavMesh'te bağlar: silme. Depoyu taşırsan onu da taşı.
+- **Oyun sonu:** 7. gece bitince ekran kararır, yazı çıkar, 11 sn sonra (`Ending Duration`) ana menü açılır; kayıt silinir.
+- **Hedef yazısı:** masa > `Objective Text` ("Get to the house."). Diğer level'lerde "Get to the lighthouse." kalır.
+- **Test:** oyunu `Lvl_MainMenu` ile `-game -NLFlowTest` açınca menü, açılış, masaya yürüyüş, ölüm, devam, 7. gece, menü ve yeni oyun kendi kendine denenir (kayıtlı ilerlemeyi siler). `NLDebugLurkerCams` (beş kamera), `NLDebugLurkerHold` (süre).
+
+## Yakalanan animasyonlar (videodan)
+- Çekimler `Content/CaptureManager` içinde durur, **değiştirilmez**. Oyunda kullanılan temiz kopyalar `Content/Animasyonlar/Oyun` klasöründedir (`AS_NL_...`) ve `Scripts/nl_build_anims.py` ile üretilir. Çekim, zaman aralığı ya da yön değişecekse betiğin başındaki tabloyu düzenleyip editörde **Tools > Execute Python Script** ile çalıştır.
+- **Yürüme/koşma çekimlerinde ayaklar yerden kalkmıyor.** Bu yüzden gövde, baş ve kollar çekimden, bacaklar Unreal'ın yürüyüş/koşusundan alınır. Yeniden çekerken bütün vücut, ayaklar dahil, kadrajda olsun.
+- Animasyonları `NLClipAnimInstance` oynatır (AnimBP gerekmez). Değiştirmek için ilgili aktörün Details panelinde **NL|Animation** alanlarına bak. Bir montaj atanırsa eski AnimBP yolu kullanılır.
+
+| Kim | Ne zaman | Animasyon |
+|---|---|---|
+| Oyuncu | yürürken / koşarken (ileri, geri, yan) | `AS_NL_Walk_*`, `AS_NL_Run_*` |
+| Oyuncu | bidonu alırken / bırakırken | `AS_NL_Player_PickupCan`, `AS_NL_Player_DropCan` |
+| Boğulmuş | kameranın önünde beklerken | `AS_NL_Drowned_Threat` |
+| Boğulmuş | fener ya da duvar lambası ışığı yiyince | `AS_NL_Drowned_CoverFace` |
+| Boğulmuş | kamera flaşı yiyince (sarsılıp geri çekilir) | `AS_NL_Drowned_FlashHit` |
+| Boğulmuş, Koşucu, Anne | saldırırken (rastgele biri) | `AS_NL_Drowned_Attack`, `AS_NL_Attack_Wide / Claw / Slam / Swing / Crush` |
+| Sabotajcı | eğilerek yaklaşırken / kaçarken | `AS_NL_Saboteur_Sneak`, `AS_NL_Run_Fwd` |
+| Sabotajcı | jeneratörü bozarken | `AS_NL_Saboteur_Tamper` |
+
+- Test: `-ExecCmds="NLDebugAnims"`, `NLDebugAnimsDrowned`, `NLDebugAnimsSaboteur` (her biri kareleri `Saved/Screenshots` klasörüne alıp çıkar).
+
+## Karakter modelleri (Content/Animasyonlar/Karakterler)
+
+| Oyundaki karakter | Model | Boy |
+|---|---|---|
+| Boğulmuş (Drowned) | `SKM_The_Hollow_Warden` | 188 cm |
+| Koşucu (Runner) | `SKM_The_Withered_Revenant` | 188 cm |
+| Anne (Mother) | `SKM_The_Withered_Wraith` | 200 cm |
+| Kız (Child) | `SKM_The_Little_Withering` | 112 cm |
+| Sabotajcı (Saboteur) | `SKM_The_Forsaken_Mechanic` | 182 cm |
+
+- Değiştirmek için: Project Settings > Game > **NL Creature Looks** (`Config/DefaultGame.ini`). Boğulmuş ile Koşucu'yu yer değiştirmek için iki `Mesh`'i değiş tokuş etmek yeter.
+- Anne ve Koşucu artık `AS_NL_Walk_Fwd` / `AS_NL_Run_Fwd` ile koşar (`Locomotion`).
+- Test komutları: `NLDebugCreatures` (beş model yan yana), `NLDebugFollow 0/1` (Koşucu / Anne koşarken), `NLDebugScare 0-3` (Koşucu, Boğulmuş, Anne, kız saldırısı).
+- Canavar yolları: `NLDebugRoutes 24 0` 24 Koşucuyu adadan ve evin içinden yollar, varamayanın neye takıldığını log'a `NLRota` diye yazar. Açılan ev kapıları canavarları durdurmaz.
+
+## Kamerada Boğulmuş ve Sabotajcı
+
+- Kamera ışığı patlayınca Boğulmuş 7 tepkiden birini rastgele yapar, sonra kaçar (üst üste aynısı gelmez): NLDrowned > Camera Flash Reactions.
+- Kameranın önünde beklerken saldırmaz; rastgele değişen bakışlar oynar ve yüzü kameraya döner: Camera Looks.
+- Klipler çekimlerden `Scripts/nl_build_anims.py` ile üretilir (aralıklar dosyanın başında). Test: NLDebugFlashTypes (hepsi sırayla).
+- İzlenen kameradaki yaratığı aydınlatan gece görüşü ışığı: NLSecurityCamera > Infrared Intensity (0 = kapalı).
+- Kamerayı taşıyıp çevirebilirsin, başka ayar gerekmez: oyun başlarken her kamera için Boğulmuş'un boydan boya göründüğü, önü açık en iyi yer seçilir (log: `drowned spot`). Boğulmuş ve Sabotajcı görüntünün dışından girer, kameranın en çok gördüğü yoldan gelir.
+- Kamera görüntüsü 960x540 (masa > Auto Feed Resolution). Atanan `RT_CameraFeed` ekranla aynı oranda değilse kullanılmaz: 256x256 kareyken canavarlar basık ve bulanık çıkıyordu.
+- Test: NLDebugCamDrowned 0 4 (kameraları sırayla), NLDebugCamSaboteur 0 (jeneratör) / 1 (sigorta).
+- Test: NLDebugCamFlash -1 0 6 (yedi ışık tepkisini baştan kaçışa kadar çeker; ilk sayı kamera, -1 = sırayla).
+
+## Rastgele saldırılar
+
+- Boğulmuş, Koşucu ve Anne yakalarken 6 saldırıdan birini rastgele yapar, üst üste aynısı gelmez: `Attack Animations` listesi (NLDrowned / NLRunner / NLMother). Listeye animasyon eklemek ya da çıkarmak yeter.
+- Kız (ve listesi boş olan) kodla verilen 4 saldırıdan birini yapar: iki elle kavrama, alttan fırlama, yandan dalma, pençe. Kod: `NLJumpscareGrab`.
+- Kollar yüzün önüne gelirse kod onları kenara iter (`NLBodyRigComponent`, `ClearFaceAlpha`).
+- Test: `NLDebugAttacks 0-3` (Koşucu, Boğulmuş, Anne, kız: bütün saldırılar sırayla), `NLDebugAttacks 10-13` (aynısı, rastgele).
+
+## Ağız hareketi (5 karakter)
+
+- Oyun artık modellerin çene kemikli kopyalarını kullanır: `SKM_..._Agiz` (iskelet `SK_NL_Agiz`, malzeme `M_NL_Agiz`). Orijinal modellere dokunulmadı.
+- Konuşurken ağız hece hece açılıp kapanır, saldırıda ve çığlıkta sonuna kadar açılır. Kod: `NLBodyRigComponent` (`MouthTalk`, `MouthOpen`).
+- Ağız ne kadar açılsın: Project Settings > Game > **NL Creature Looks** > `Mouth Open` (1 = tam, 0 = hiç).
+- Test: `NLDebugFaces` (beş yüz), `NLDebugGameOver` (oyun bitti ekranı), `NLDebugPour` (benzin dökme), `NLDebugRepairCaught` (tamirde Koşucu).
+
+## Yavaş ve hantal canavarlar, yeni sesler
+- Hiçbir canavar artık hızlı koşmaz. Hızlar (cm/sn): Koşucu **175** (NLRunner > Chase Speed), Anne **200** (NLMother > Run Speed), Boğulmuş **145** (NLDrowned > Run Speed), Sabotajcı **95** gelirken / **210** kaçarken (NLSaboteur > Sneak / Flee Speed). Oyuncu yürürken 280.
+- Adım adım yüklenirler: ayak basınca öne atılır, sonra ağırlaşırlar; bir bacak sürünür, gövde öne yığılır ve yana devrilir, kafa geriden gelir. Kod: `UNLClipAnimInstance::GetHeavyPace`, `FNLBodyPoseInput::HeavyAlpha`.
+- Kameradaki hareketler: bakışlar yarı hızda (NLDrowned > **Camera Look Play Rate** 0.5), ışık patlayınca yüzünü kapaması 0.8, sarsılması 0.55. Vardığı yerde kameraya ağır ağır döner.
+- Her ayak basışında ağır bir adım sesi çalar (**Step Sound**: `monster_step`, Boğulmuş'ta ıslak `monster_step_wet`). Koşucu'nun hırıltısı ve Anne'nin nefesi kendi oldukları yerden gelir, yaklaştıkça büyür.
+- Canavar sesleri `Scripts/nl_ses_korku.py` ile katmanlardan kuruldu; kaynaklar `CREDITS_AUDIO.md`.
+- Sabotajcı en fazla **2600 cm** yürüyeceği bir yerde belirir (NLSaboteur > **Max Sneak Path**, dolambaçlar dahil); yoksa yavaş yürüdüğü için zamanında varamazdı.
+- Animasyon denetimi: `NLDebugAnimKontrol 0 16` her karakteri yürütüp hareketlerini oynatır; ayak kayması, yere batma, ters diz ve kemik sıçraması log'da `NLAnim` satırlarında, kareler `Saved/Anim` klasöründe. Açılış: `-benchmark -fps=30`.
+
+## Fragman
+
+- Hazır videolar: `Fragman/` (İngilizce ve Türkçe yazılı, 90 saniye, 1080p).
+- Sahneler oyunun içinden `NLTrailer <sahne>` ile çekilir: `Dis`, `Oda`, `Yuzler`, `Ev`, `Anne`, `Kosucu`, `Sabotaj`, `Acilar`, `AcilarAnne`, `Iskele`, `Fener`, `Ev2`. Kayıt: `NLTrailerRec <ad> <başlangıç> <süre> <arayüz 0/1>`; kareler `Saved.../Fragman` klasörüne yazılır. Açılış ayarları: `-RenderOffscreen -ForceRes -ResX=1920 -ResY=1080 -benchmark -fps=30 -nosound`. Kod: `NLDebugFragman.cpp`.
+- Fragmanda sadece CC0 sesler var, atıf gerekmez. CC BY bir ses eklersen son karta kaynağını yaz (`CREDITS_AUDIO.md`).
+
+### Hep gece ve masa kameraları (24.12.2026)
+
+Önceki hale dönmek: `Saved/NLMainLevel/Yedek_20261224_tur8` (kod, level, bu dosya, kayıt).
+
+- **Hep gece:** `NLNight` oyun başlarken level'in ışığına bakar; gündüz ayarlıysa (2 lux'ten güçlü güneş ve sabit pozlama yok) MainLevel'daki karanlık, sisli geceye çevirir ve yağmuru her geceye açar. Level dosyası değişmez, gece ışıklı level'lere dokunmaz. Kapatmak: GameMode > `Always Night`; tek seferlik `-NLKeepDaylight`. `MechanicsShowcase` deneme odası olduğu için aydınlık kalır.
+- **Gündüzün sebebi:** eski `MainLevel_Yedek_20261222_...` kopyaları ve `GameplayTest` gündüz ışıklıdır. NEW GAME eskiden GameplayTest'i, CONTINUE da bazen eski bir yedeği açıyordu.
+- **Kamera görüntüsü:** masa > `Auto Feed Resolution` (1280x720). Atanan `RT_CameraFeed` 256x256 olduğu için kullanılmaz. Karanlık ve filtre ayarları: NLSecurityCamera > `CCTV...` (Gamma, Contrast, Film Grain, Vignette), HUD > `Noise Opacity`.
+- **FPS:** kamera ekranı açıkken arkadaki oda çizilmez; kamera dönerken görüntü karede bir kez çizilir (eskiden iki kez).
+- **Test:** `NLDebugCamPan` beş kamerayı dururken ve dönerken çeker, FPS'i log'a `NLCam` diye yazar.
+
+### Cihan'ın karakterleri + bugünkü işler birleşik (24.12.2026)
+
+Önceki hale dönmek: `Saved/NLMainLevel/Yedek_20261224_birlesim` (`dosyalar/` projeye geri kopyalanır, `YENI_EKLENENLER.txt` içindekiler silinir).
+
+- Cihanpc'nin 3984eea kaydı çalışma klasörüne birleştirildi: 5 karakter, animasyonlar, sesler ve 88 bozuk dosyanın sağlamları. `T_duvar1_W.png` "Level" kaydından geldi. Git'te commit/merge yapılmadı.
+- Projede olmayanlar: `Content/CaptureManager` (ham hareket çekimleri) ve `Fragman`. Oyun kullanmıyor, git birleştirmesiyle gelir.
+- **Sabotajcı:** jeneratöre 12 m kala bir noktada takılabiliyordu. Artık 2,5 saniye ilerlemezse yolu yeniden arar, yine olmazsa yol üstünde bir adım öne geçer (log: `not moving`).
+- Karakterlerin ince dokuları önden yüklenir (`bForceMipStreaming`), ekran kartı belleği doluysa yüz yine ilk anda bulanık çıkabilir.
+
+## Tek gecelik oynanış (yaklaşık 8 dakika)
+
+NEW GAME artık yalnız 1. geceyi oynatır; sabah olunca "YOU SURVIVED THE NIGHT" yazar ve ana menüye döner. Yeni mekanik yok: var olan olaylar sıraya kondu (`NLNightScript.h/.cpp`). Level'de hiçbir aktör gerekmez.
+
+**Ayar yeri: Edit > Project Settings > Game > NL Single Night** (kod derlemeden değişir, `Config/DefaultGame.ini`'ye yazılır)
+
+| Ayar | Varsayılan | Ne yapar |
+|---|---|---|
+| Single Night | açık | Kapatınca eski 7 gecelik oyun geri gelir |
+| Night Length | 480 sn | Gecenin süresi |
+| Hints | açık | Kısa ipuçları (sol üst, kamerada üst orta) |
+| First Sign Time | 70 | Kamerada zararsız ilk görüntü (oyuncu erken oturduysa 28 sn sonra) |
+| Drowned Time | 95 | Boğulmuş, 2-3 kez |
+| Power Out Time | 175 | Sigorta kutusu bozulur (Sabotajcı ~15 sn önce yola çıkar), tamirden sonra Koşucu |
+| Child Time | 285 | Ağlayan çocuk, 2 ayıcık |
+| Generator Latest Time | 340 | Çocuk bundan önce biterse araya jeneratör arızası girer (0 = girmez) |
+| Child Latest Time | 470 | Oyuncu buna kadar eve dönmediyse çocuk atlanır |
+| Finale Time / Finale Min Length | 400 / 60 | Final çocuktan (ya da jeneratörden) hemen sonra başlar, sabaha kadar sürer, en az 60 sn. Finale Time saatin yürüyüşünü ayarlar |
+| Difficulty | | Boğulmuş'a tepki süresi 14 sn ve 3 kaçırma, Koşucu uyarısı 8 sn ve en çok 75 sn kovalama, kapıda 1 kaçırma affı, ayıcık başına 60 sn, Lurker 2 isabet ve 35 sn |
+
+- Zamanlar "en erken" anlamındadır: önceki olay çözülmeden sonraki başlamaz. Oyuncu gecikirse duvardaki saat yavaşlar, gece biraz uzar.
+- Ölünce aynı gece rıhtımdan, açılış sahnesi olmadan yeniden başlar.
+- Showcase etkilenmez. `-ExecCmds` ile çalışan testlerde sıra kapalıdır (`-NLScript` ile açılır), `-NLSevenNights` 7 geceyi zorlar.
+- Kendi kendine oynayan deneme: `Lvl_MainMenu -game -NLNightTest=good` (`slow`, `drowned`, `runner`, `mother`, `lurker`; `-NLShots` görüntü alır, `-NLStartBeat=3 -NLStartTime=170` ortadan başlar).
+
+Önceki hale dönmek: `Saved/NLMainLevel/Yedek_20261224_tur9` (kod, level, bu dosya, kayıt); `NLNightScript.*` ve `NLNightTest.cpp` silinir.

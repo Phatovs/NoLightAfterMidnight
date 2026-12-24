@@ -1,4 +1,5 @@
 #include "NLRunnerAmbushZone.h"
+#include "NLNightScript.h"
 #include "NLRunner.h"
 #include "NLPlayerCharacter.h"
 #include "NLGameMode.h"
@@ -34,6 +35,8 @@ void ANLRunnerAmbushZone::Tick(float DeltaSeconds)
 	ANLPlayerCharacter* Player = Cast<ANLPlayerCharacter>(UGameplayStatics::GetPlayerPawn(this, 0));
 	ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>();
 	if (!Player || !GM) return;
+	// Tek gecelik oynanışta Koşucu'yu NLNightScript çağırır
+	if (!bDebugForce && ANLNightScript::Get(GetWorld())) return;
 
 	const bool bInside = FVector::Dist2D(Player->GetActorLocation(), GetActorLocation()) < Radius;
 	const bool bEntered = bInside && !bPlayerInside;

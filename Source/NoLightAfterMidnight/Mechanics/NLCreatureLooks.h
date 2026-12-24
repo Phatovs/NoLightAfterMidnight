@@ -18,6 +18,8 @@ struct FNLCreatureLook
 	UPROPERTY(EditAnywhere, Category = "Look") TSoftObjectPtr<USkeletalMesh> Mesh;
 	// Oyundaki boyu (cm); model bu boya ölçeklenir
 	UPROPERTY(EditAnywhere, Category = "Look", meta = (ClampMin = "40", ClampMax = "320")) float Height = 185.f;
+	// Çığlıkta ağız ne kadar açılır (modelde "jaw" kemiği varsa)
+	UPROPERTY(EditAnywhere, Category = "Look", meta = (ClampMin = "0", ClampMax = "1.2")) float MouthOpen = 1.f;
 };
 
 UCLASS(Config = Game, DefaultConfig, meta = (DisplayName = "NL Creature Looks"))
@@ -32,4 +34,6 @@ public:
 	UPROPERTY(Config, EditAnywhere, Category = "Creatures") FNLCreatureLook Drowned;
 	UPROPERTY(Config, EditAnywhere, Category = "Creatures") FNLCreatureLook Mother;
 	UPROPERTY(Config, EditAnywhere, Category = "Creatures") FNLCreatureLook Saboteur;
+	// Annenin evinde ağlayan kız (ve onun jumpscare'i)
+	UPROPERTY(Config, EditAnywhere, Category = "Creatures") FNLCreatureLook Child;
 };

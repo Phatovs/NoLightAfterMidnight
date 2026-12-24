@@ -1,8 +1,11 @@
 #include "NLBodyRigComponent.h"
 #include "TwoBoneIK.h"
+#include "AnimationRuntime.h"
 #include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
 #include "Engine/SkeletalMesh.h"
+#include "Engine/Texture.h"
+#include "Materials/MaterialInterface.h"
 #include "NLCreatureLooks.h"
 
 namespace NLBones
@@ -68,13 +71,57 @@ bool UNLBodyRigComponent::ApplyCreatureLook(const FNLCreatureLook& Look)
 		return false;
 	}
 	SetSkinnedAssetAndUpdate(M);
+	// Yüzü birden yakına gelir: ince dokuları önden yüklensin (yoksa ilk anda bulanık görünür)
+	bForceMipStreaming = true;
 	EmptyOverrideMaterials();
+	// Yüz kameranın dibine kadar gelir: en ayrıntılı model, dokular da saldırıdan önce yüklü olsun
+	SetForcedLOD(1);
+	bForceMipStreaming = true;
+	// Gizli dururken motor dokuları yüklemez, yüz ilk yarım saniye bulanık çıkardı: bellekte tut (model başına ~15 MB)
+	for (const FSkeletalMaterial& Mat : M->GetMaterials())
+	{
+		TArray<UTexture*> Textures;
+		if (Mat.MaterialInterface) Mat.MaterialInterface->GetUsedTextures(Textures);
+		for (UTexture* T : Textures) if (T) T->SetForceMipLevelsToBeResident(1.e6f);
+	}
 	bRetarget = true;
 	RetargetSource.Reset();
+	MouthMax = Look.MouthOpen;
 	LookScale = Look.Height / FMath::Max(float(M->GetImportedBounds().BoxExtent.Z) * 2.f, 1.f);
 	SetRelativeScale3D(FVector(LookScale));
 	UE_LOG(LogTemp, Log, TEXT("NLCreatureLook: %s uses %s, scale %.2f"), *GetNameSafe(GetOwner()), *M->GetName(), LookScale);
 	return true;
+}
+
+void UNLBodyRigComponent::OpenJaw(UPoseableMeshComponent* Mesh, float Open)
+{
+	static const FName Jaw(TEXT("jaw"));
+	const int32 Index = Mesh ? Mesh->GetBoneIndex(Jaw) : INDEX_NONE;
+	if (Index == INDEX_NONE || !Mesh->BoneSpaceTransforms.IsValidIndex(Index)) return;
+	const FReferenceSkeleton& Skel = Mesh->GetSkinnedAsset()->GetRefSkeleton();
+	const int32 Parent = Skel.GetParentIndex(Index);
+	// Duruş pozunda yüz +Y'ye bakar: çene, kulakların hizasındaki X ekseni çevresinde aşağı döner
+	const FQuat ParentCS = FAnimationRuntime::GetComponentSpaceTransformRefPose(Skel, Parent).GetRotation();
+	const FVector Axis = ParentCS.UnrotateVector(FVector(-1.f, 0.f, 0.f));
+	FTransform T = Skel.GetRefBonePose()[Index];
+	T.SetRotation(FQuat(Axis, FMath::DegreesToRadians(FMath::Clamp(Open, 0.f, 1.2f) * JawMaxDegrees)) * T.GetRotation());
+	Mesh->BoneSpaceTransforms[Index] = T;
+	Mesh->MarkRefreshTransformDirty();
+}
+
+void UNLBodyRigComponent::UpdateMouth(float DeltaTime)
+{
+	if (!bRetarget) return;
+	if (MouthTime <= 0.f) MouthTime = 1.f + FMath::FRand() * 50.f;   // yaratıklar aynı anda aynı heceyi söylemesin
+	MouthTime += DeltaTime;
+	// Hece hece açılıp kapanır, ara ara susar
+	const float Phrase = FMath::SmoothStep(-0.35f, 0.1f, FMath::PerlinNoise1D(MouthTime * 0.55f));
+	const float Syllable = FMath::Clamp(0.45f + 1.1f * FMath::PerlinNoise1D(MouthTime * 4.3f + 17.f), 0.f, 1.f);
+	const float Talk = FMath::Clamp(Input.MouthTalk, 0.f, 1.f) * Phrase * Syllable;
+	// Çığlıkta çene titrer
+	const float Scream = FMath::Clamp(Input.MouthOpen, 0.f, 1.f) * (0.93f + 0.07f * FMath::Sin(MouthTime * 43.f));
+	MouthNow = FMath::FInterpTo(MouthNow, FMath::Max(Talk, Scream), DeltaTime, 16.f);
+	OpenJaw(this, MouthNow * MouthMax);
 }
 
 void UNLBodyRigComponent::CopyPoseRetargeted()
@@ -190,7 +237,20 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 	const FVector SitRight = FVector::CrossProduct(Up, SitFwd);
 
 	// 2) Kalça + bacaklar (oturma / eğilme). Ayaklar yerinde kalır ya da sandalyenin önüne gider.
-	if (Sit > KINDA_SMALL_NUMBER || Crouch > KINDA_SMALL_NUMBER)
+	const float Heavy = FMath::Clamp(Input.HeavyAlpha, 0.f, 1.f);
+	const float HeavyA = 2.f * PI * Input.HeavyPhase;
+	// Yakalanan hareket gövdeyi döndürebilir (ışıktan arkasını döner): dizler ve yığılma aktörün değil, gövdenin baktığı yöne olur
+	FVector BodyFwd = Fwd, BodyRight = Right;
+	if (Heavy > KINDA_SMALL_NUMBER && Input.bAnimatedArms)
+	{
+		const FVector Hips = (BoneWorld(ThighR) - BoneWorld(ThighL)).GetSafeNormal2D();
+		if (!Hips.IsNearlyZero())
+		{
+			BodyRight = Hips;
+			BodyFwd = FVector::CrossProduct(Hips, Up);
+		}
+	}
+	if (Sit > KINDA_SMALL_NUMBER || Crouch > KINDA_SMALL_NUMBER || Heavy > KINDA_SMALL_NUMBER)
 	{
 		const FVector FootL0 = BoneWorld(FootL);
 		const FVector FootR0 = BoneWorld(FootR);
@@ -198,7 +258,9 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		const FQuat FootRRot = GetBoneTransformByName(FootR, EBoneSpaces::ComponentSpace).GetRotation();
 
 		const FVector Pelvis0 = BoneWorld(Pelvis);
-		FVector PelvisTarget = Pelvis0 - Up * (Input.CrouchDepth * Crouch) - Fwd * (8.f * Crouch);
+		// Hantal çökme az olmalı: adım en açıkken kalça zaten en alçakta, fazlası arka dizi yere yatırır
+		FVector PelvisTarget = Pelvis0 - Up * (Input.CrouchDepth * Crouch) - Fwd * (8.f * Crouch)
+			- Up * (Heavy * (5.f + 1.f * FMath::Cos(2.f * HeavyA))) - BodyRight * (Heavy * 5.f * FMath::Sin(HeavyA + 0.5f));
 		PelvisTarget = FMath::Lerp(PelvisTarget, Input.SitPelvis, Sit);
 
 		FTransform PT = GetBoneTransformByName(Pelvis, EBoneSpaces::ComponentSpace);
@@ -212,14 +274,29 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 		const FVector TargetL = FMath::Lerp(FootL0, SitFootL, Sit);
 		const FVector TargetR = FMath::Lerp(FootR0, SitFootR, Sit);
-		const FVector KneeDir = FMath::Lerp(Fwd, SitFwd, Sit);
+		const FVector KneeDir = FMath::Lerp(BodyFwd, SitFwd, Sit);
 
-		SolveLimb(ThighL, CalfL, FootL, TargetL, (PelvisTarget + TargetL) * 0.5f + KneeDir * 100.f - Right * 10.f + Up * 20.f, 1.f, &FootLRot);
-		SolveLimb(ThighR, CalfR, FootR, TargetR, (PelvisTarget + TargetR) * 0.5f + KneeDir * 100.f + Right * 10.f + Up * 20.f, 1.f, &FootRRot);
+		SolveLimb(ThighL, CalfL, FootL, TargetL, (PelvisTarget + TargetL) * 0.5f + KneeDir * 100.f - BodyRight * Input.KneeOut + Up * 20.f, 1.f, &FootLRot);
+		SolveLimb(ThighR, CalfR, FootR, TargetR, (PelvisTarget + TargetR) * 0.5f + KneeDir * 100.f + BodyRight * Input.KneeOut + Up * 20.f, 1.f, &FootRRot);
 	}
 
 	// Gövde öne eğilir (oturunca monitöre, eğilince yere, kalkarken masaya yaslanarak)
-	RotateBoneWorldAxis(Spine1, Right, 8.f * Sit + 28.f * Crouch + Input.ExtraLean);
+	RotateBoneWorldAxis(Spine1, Right, 8.f * Sit + Input.CrouchLean * Crouch + Input.ExtraLean);
+	if (Heavy > KINDA_SMALL_NUMBER)
+	{
+		RotateBoneWorldAxis(Spine1, BodyRight, Heavy * (13.f + 6.f * FMath::Cos(2.f * HeavyA - 0.7f)));
+		RotateBoneWorldAxis(Spine1, BodyFwd, Heavy * -9.f * FMath::Sin(HeavyA + 0.2f));
+		RotateBoneWorldAxis(Spine3, Up, Heavy * 7.f * FMath::Sin(HeavyA));
+		// Kafa boynun üstünde ağır bir yük gibi, gecikerek sallanır
+		RotateBoneWorldAxis(Head, BodyFwd, Heavy * (8.f + 11.f * FMath::Sin(HeavyA - 0.9f)));
+	}
+
+	if (Input.bPinHead && HasBone(Head))
+	{
+		FTransform PT = GetBoneTransformByName(Pelvis, EBoneSpaces::ComponentSpace);
+		PT.AddToTranslation(ToCS(Input.PinHeadTarget) - GetBoneTransformByName(Head, EBoneSpaces::ComponentSpace).GetLocation());
+		SetBoneTransformByName(Pelvis, PT, EBoneSpaces::ComponentSpace);
+	}
 
 	// 3) Kollar
 	const FVector ViewLoc = Input.View.GetLocation();
@@ -260,7 +337,7 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 			const FVector Shoulder = BoneWorld(UpperArmR);
 			const FVector PoleR = FMath::Lerp(Shoulder - Up * 60.f + Right * 40.f - Fwd * 25.f, Shoulder + Right * 80.f + Up * 10.f, FMath::Clamp(Input.ElbowsOut, 0.f, 1.f));
-			SolveLimb(UpperArmR, LowerArmR, HandR, T, PoleR, A);
+			SolveLimb(UpperArmR, LowerArmR, HandR, T, PoleR, Input.bAnimatedArms && !Input.bHoldFlashlight ? FMath::SmoothStep(0.f, 0.3f, A) : A);
 			if (Input.bHoldFlashlight)
 			{
 				const FVector AimDir = HeldFlashlightRotation().GetForwardVector();
@@ -275,7 +352,7 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 	// Sol el: masaya, işe, uzanılan noktaya ya da bidonun kulpuna
 	{
-		const float A = 1.f;
+		const float A = Input.bAnimatedArms ? FMath::Max3(IdleHold, FMath::Max(Desk, Work), FMath::Max(ReachL, Pour)) : 1.f;
 		if (A > KINDA_SMALL_NUMBER)
 		{
 			FVector T = FMath::Lerp(BoneWorld(HandL), IdleL, IdleHold);
@@ -286,10 +363,34 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 
 			const FVector Shoulder = BoneWorld(UpperArmL);
 			const FVector PoleL = FMath::Lerp(Shoulder - Up * 60.f - Right * 40.f - Fwd * 25.f, Shoulder - Right * 80.f + Up * 10.f, FMath::Clamp(Input.ElbowsOut, 0.f, 1.f));
-			SolveLimb(UpperArmL, LowerArmL, HandL, T, PoleL, 1.f);
+			SolveLimb(UpperArmL, LowerArmL, HandL, T, PoleL, Input.bAnimatedArms ? FMath::SmoothStep(0.f, 0.3f, A) : 1.f);
 			StraightenWrist(LowerArmL, HandL, FMath::Max(FMath::Max(IdleHold, Desk), FMath::Max3(Work, ReachL, Pour)));
 		}
 	}
+
+	if (Input.ClearFaceAlpha > KINDA_SMALL_NUMBER && HasBone(Head))
+	{
+		KeepArmOffFace(UpperArmL, LowerArmL, HandL, -Right);
+		KeepArmOffFace(UpperArmR, LowerArmR, HandR, Right);
+	}
+
+	// Yüzü hedefe çevir (saldırıda oyuncuya bakar; animasyon öne eğilse bile)
+	if (Input.FaceAlpha > KINDA_SMALL_NUMBER && HasBone(Head))
+	{
+		TArray<FTransform> RefCS;
+		NLRefPoseCS(GetSkinnedAsset()->GetRefSkeleton(), RefCS);
+		FTransform H = GetBoneTransformByName(Head, EBoneSpaces::ComponentSpace);
+		const FVector Want = (ToCS(Input.FaceTarget) - H.GetLocation()).GetSafeNormal();
+		if (!Want.IsNearlyZero())
+		{
+			// Manken duruş pozunda +Y'ye bakar, Z yukarı
+			const FQuat Desired = FRotationMatrix::MakeFromYZ(Want, FVector::UpVector).ToQuat() * RefCS[GetBoneIndex(Head)].GetRotation();
+			H.SetRotation(FQuat::Slerp(H.GetRotation(), Desired, FMath::Clamp(Input.FaceAlpha, 0.f, 1.f)).GetNormalized());
+			SetBoneTransformByName(Head, H, EBoneSpaces::ComponentSpace);
+		}
+	}
+
+	UpdateMouth(DeltaTime);
 
 	// 4) Kafa gizli (kamera kafanın içinde kalmasın)
 	if (bHideHead && HasBone(Head))
@@ -308,6 +409,41 @@ void UNLBodyRigComponent::TickComponent(float DeltaTime, ELevelTick TickType, FA
 		const FVector EyeWorld = BoneWorld(Head) + Fwd * (EyeForward + EyeForwardWhenLookingDown * LookDown) + Up * EyeUp;
 		EyeActorSpace = GetOwner()->GetActorTransform().InverseTransformPosition(EyeWorld);
 		bEyeValid = true;
+	}
+}
+
+void UNLBodyRigComponent::KeepArmOffFace(FName Upper, FName Middle, FName End, const FVector& SideWorld)
+{
+	if (!HasBone(Upper) || !HasBone(Middle) || !HasBone(End)) return;
+	const float Scale = GetComponentScale().Z;
+	const FVector Eye = Input.ClearFaceFrom;
+	const FVector Face = BoneWorld(NLBones::Head) + FVector(0.f, 0.f, 9.f * Scale);
+	const float FaceDist = FVector::Dist(Eye, Face);
+	if (FaceDist < 1.f) return;
+	const FVector Look = (Face - Eye) / FaceDist;
+
+	for (int32 Pass = 0; Pass < 4; ++Pass)
+	{
+		const FVector Elbow = BoneWorld(Middle), Hand = BoneWorld(End);
+		const FVector Tip = Hand + (Hand - Elbow).GetSafeNormal() * 14.f * Scale;
+		// Kolun en çok kapattığı yer: gözden yüze giden koninin dışına ne kadar itilmeli
+		float Push = 0.f;
+		for (int32 i = 0; i <= 6; ++i)
+		{
+			const FVector P = i < 4 ? FMath::Lerp(Elbow, Hand, i / 4.f) : FMath::Lerp(Hand, Tip, (i - 4) / 2.f);
+			const FVector D = P - Eye;
+			const float Along = FVector::DotProduct(D, Look);
+			const float InFront = FMath::SmoothStep(-4.f, 8.f, Along) * (1.f - FMath::SmoothStep(FaceDist - 2.f, FaceDist + 12.f, Along));
+			if (InFront <= 0.f) continue;
+			const FVector Off = D - Look * Along;
+			const float Cone = 13.f * Scale * FMath::Clamp(Along / FaceDist, 0.15f, 1.f) + 6.f * Scale;
+			const float High = 1.f - FMath::SmoothStep(Cone, Cone * 1.5f, FMath::Abs(float(Off.Z)));
+			Push = FMath::Max(Push, (Cone - float(FVector::DotProduct(Off, SideWorld))) * InFront * High);
+		}
+		if (Push < 0.5f) return;
+		const FVector Shoulder = BoneWorld(Upper);
+		SolveLimb(Upper, Middle, End, Hand + SideWorld * (Push * Input.ClearFaceAlpha), Shoulder + SideWorld * 80.f - FVector(0.f, 0.f, 20.f), 1.f);
+		if (Input.ClearFaceAlpha < 0.99f) return;
 	}
 }
 

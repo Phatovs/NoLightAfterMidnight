@@ -43,7 +43,11 @@ void UNLGameSubsystem::ContinueGame(const UObject* WorldContext)
 {
 	if (!HasProgress()) { StartNewGame(WorldContext); return; }
 	const UNLProgressSave* P = Cast<UNLProgressSave>(UGameplayStatics::LoadGameFromSlot(NLSave::ProgressSlot, 0));
-	const FString Level = P && !P->Level.IsEmpty() ? P->Level : GameLevel;
+	FString Level = P && !P->Level.IsEmpty() ? P->Level : GameLevel;
+	// Eski kayıtlar boş deneme haritasını (GameplayTest, masa ve canavar yok) gösterebilir: oyunun level'inden devam et
+	if (Level.EndsWith(TEXT("GameplayTest")) || Level.Contains(TEXT("_Yedek_"))) Level = GameLevel;
+	// Eski kayıtlarda kısa ad var: benzer adlı bir yedek açılmasın diye tam yola çevrilir
+	if (!Level.StartsWith(TEXT("/"))) Level = TEXT("/Game/Levels/") + Level;
 	UGameplayStatics::OpenLevel(WorldContext, FName(*Level), true, FString::Printf(TEXT("NLNoIntro?NLDay=%d"), GetSavedNight()));
 }
 

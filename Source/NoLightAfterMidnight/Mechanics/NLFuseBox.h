@@ -89,6 +89,9 @@ public:
 
 	// Test için: sabotaj bu kadar saniye sonra başlasın
 	void SetTripTimer(float Seconds) { TripTimer = Seconds; }
+	// Tek gecelik oynanış (NLNightScript): kendiliğinden atmaz, Sabotajcı yalnız çağrılınca gelir ve şalteri hep indirir (çarpılma yok)
+	void SetScripted() { bRandomTrips = false; }
+	void ScriptSabotage();
 
 	UPROPERTY(BlueprintAssignable, Category = "NL|Fuse")
 	FNLOnPowerChanged OnSwitched;

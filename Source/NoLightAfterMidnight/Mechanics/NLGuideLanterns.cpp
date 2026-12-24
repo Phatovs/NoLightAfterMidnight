@@ -11,6 +11,8 @@
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
 #include "Modules/ModuleManager.h"
+#include "Engine/StaticMeshActor.h"
+#include "EngineUtils.h"
 
 using namespace NLEnv;
 
@@ -43,7 +45,7 @@ ANLGuideLanterns::ANLGuideLanterns()
 
 bool ANLGuideLanterns::LoadMask()
 {
-	const FString File = FPaths::ProjectContentDir() / TEXT("Data/NLPathMask.png");
+	const FString File = FPaths::ProjectContentDir() / TEXT("Data") / MaskFile;
 	TArray<uint8> Png;
 	if (!FFileHelper::LoadFileToArray(Png, *File)) return false;
 	IImageWrapperModule& IWM = FModuleManager::LoadModuleChecked<IImageWrapperModule>(TEXT("ImageWrapper"));
@@ -89,6 +91,8 @@ void ANLGuideLanterns::Build(const FVector& Start, const FVector& Goal)
 {
 	UWorld* W = GetWorld();
 	const bool bMask = LoadMask();
+	// Dar merdiven sahanlığında direk NavMesh'i koparmasın (canavarlar da bu yoldan çıkar); direk zaten yolun dışında durur
+	if (bStrictPlacement) { Posts->SetCanEverAffectNavigation(false); Signs->SetCanEverAffectNavigation(false); }
 	TArray<FVector> Pts;
 	// Başlangıç (rıhtım) ve hedef (masa) NavMesh üstünde olmayabilir: en yakın yürünür noktaya indir
 	FVector S0 = Start, G0 = Goal;
@@ -121,6 +125,46 @@ void ANLGuideLanterns::Build(const FVector& Start, const FVector& Goal)
 		return W->OverlapAnyTestByChannel(Base + FVector(0, 0, 140.f), FQuat::Identity, ECC_Visibility, FCollisionShape::MakeCapsule(28.f, 100.f), Q);
 	};
 
+	// Sıkı yerleşim: elle konmuş sokak lambaları ve yolun kendisi boş kalsın
+	TArray<FVector> StreetLamps;
+	if (bStrictPlacement)
+	{
+		for (TActorIterator<AStaticMeshActor> It(W); It; ++It)
+		{
+			const UStaticMesh* M = It->GetStaticMeshComponent() ? It->GetStaticMeshComponent()->GetStaticMesh() : nullptr;
+			if (M && M->GetName().StartsWith(TEXT("SM_Light"))) StreetLamps.Add(It->GetActorLocation());
+		}
+	}
+	auto ClearOfPath = [&](const FVector& B, float Min)
+	{
+		for (int32 k = 1; k < Pts.Num(); ++k)
+		{
+			const FVector C = FMath::ClosestPointOnSegment(B, Pts[k - 1], Pts[k]);
+			if (FMath::Abs(C.Z - B.Z) < 200.f && FVector::Dist2D(C, B) < Min) return false;
+		}
+		return true;
+	};
+	auto GoodSpot = [&](const FVector& P, const FVector& B, float Clear)
+	{
+		if (FMath::Abs(B.Z - P.Z) > 60.f || PathAt(B) > 0.2f || !ClearOfPath(B, Clear) || Blocked(B)) return false;
+		// Direğin dört yanı da basılır zemin olsun (iskele / basamak kenarından taşmasın)
+		for (const FVector& O : { FVector(25, 0, 0), FVector(-25, 0, 0), FVector(0, 25, 0), FVector(0, -25, 0) }) { if (FMath::Abs(Ground(B + O).Z - B.Z) > 25.f) return false; }
+		for (const FVector& L : StreetLamps) { if (FVector::Dist2D(L, B) < LampClearance) return false; }
+		return true;
+	};
+	// Yolun Sd tarafında uygun nokta (yol ortasına uzaklığı döner); yoksa 0
+	auto FindSpot = [&](const FVector& P, const FVector& N, float Sd, FVector& OutBase, float Clear = 130.f)
+	{
+		float Neg = 0.f, Pos = 0.f, Start0 = Clear;
+		if (bMask && PathAt(P) > 0.3f && FindRoadEdges(P, N, Neg, Pos)) Start0 = FMath::Max(Clear, FMath::Abs(Sd > 0.f ? Pos : Neg) + EdgeMargin);
+		for (float O = Start0; O <= Start0 + 160.f; O += 10.f)
+		{
+			OutBase = Ground(P + N * (O * Sd));
+			if (GoodSpot(P, OutBase, Clear)) return O;
+		}
+		return 0.f;
+	};
+
 	int32 Count = 0, OnRoad = 0;
 	bool bSign = false;
 	float Walked = 0.f, Next = SkipStart;
@@ -134,7 +178,7 @@ void ANLGuideLanterns::Build(const FVector& Start, const FVector& Goal)
 		{
 			const FVector P = A + (B - A) * ((Next - Walked) / FMath::Max(L, 1.f));
 			// Kenarlara sırayla: sağ, sol
-			const float Side = (Count % 2 == 0) ? 1.f : -1.f;
+			float Side = (Count % 2 == 0) ? 1.f : -1.f;
 			// Yolun kenarını bul; direk kenarın EdgeMargin dışında
 			float Neg = 0.f, Pos = 0.f, Off = SideOffset * Side, RoadMid = 0.f;
 			if (bMask && FindRoadEdges(P, N, Neg, Pos))
@@ -144,8 +188,18 @@ void ANLGuideLanterns::Build(const FVector& Start, const FVector& Goal)
 				++OnRoad;
 			}
 			FVector Base = Ground(P + N * Off);
+			if (bStrictPlacement)
+			{
+				float Used = Side;
+				float O = FindSpot(P, N, Side, Base);
+				if (O <= 0.f) { Used = -Side; O = FindSpot(P, N, -Side, Base); }
+				if (O <= 0.f) { Next += 60.f; continue; }   // burada yer yok (merdiven, dar geçit): biraz ileride dene
+				Side = Used;
+				Off = O * Side;
+				RoadMid = 0.f;
+			}
 			// Hâlâ yolun üstündeyse ya da ağaca/binaya denk geliyorsa biraz daha dışarı
-			for (int32 k = 0; k < 8 && (PathAt(Base) > 0.2f || Blocked(Base)); ++k)
+			for (int32 k = 0; !bStrictPlacement && k < 8 && (PathAt(Base) > 0.2f || Blocked(Base)); ++k)
 			{
 				Off += 40.f * Side;
 				Base = Ground(P + N * Off);
@@ -201,19 +255,32 @@ void ANLGuideLanterns::Build(const FVector& Start, const FVector& Goal)
 			Lamp.Light->SetWorldLocation(LanternAt - FVector(0, 0, 25.f));
 			Lamps.Add(Lamp);
 
-			if (!bSign)
+			// Yazıdaki ">" yolun gidiş yönünü göstersin: levha her zaman yolun solunda (sıkı yerleşimde fenerin yanında da olabilir)
+			FVector StrictSign = Base;
+			const bool bSignHere = !bSign && (!bStrictPlacement || FindSpot(A + (B - A) * FMath::Clamp((Next - Walked + 130.f) / FMath::Max(L, 1.f), 0.f, 1.f), N, -1.f, StrictSign, 100.f) > 0.f);
+			if (bSignHere)
 			{
 				// Tabela: ilk fenerin karşısında, yolun kenarında; levha yola paralel, yazı yola bakan yüzde
 				bSign = true;
-				const float S = -Side;
+				const float S = bStrictPlacement ? -1.f : -Side;
 				float SOff = SideOffset * S * 0.8f;
 				if (bMask && FindRoadEdges(P, N, Neg, Pos)) SOff = (S > 0.f ? Pos : Neg) + EdgeMargin * 0.6f * S;
-				const FVector SB = Ground(P + N * SOff);
-				Signs->AddInstance(FTransform(Orient(-N, FVector::UpVector), SB), true);
-				const FVector Face = -N * S;
-				SignLabel->SetWorldLocationAndRotation(SB + FVector(0, 0, 150.f) + Face * 4.f, Face.Rotation());
-				SignLabel->SetText(FText::FromString(SignText));
+				const FVector SB = bStrictPlacement ? StrictSign : Ground(P + N * SOff);
+				FVector Face = -N * S;
+				FString Text = SignText;
+				if (bStrictPlacement)
+				{
+					// Levha gelen oyuncuya bakar; ok, yolun ileride döndüğü yanı gösterir
+					Face = -D;
+					FVector Ahead = B;
+					for (int32 k = i; k < Pts.Num(); ++k) { Ahead = Pts[k]; if (FVector::Dist2D(Ahead, SB) > 450.f) break; }
+					Text = FVector::DotProduct(Ahead - SB, N) >= 0.f ? SignText + TEXT("  >") : TEXT("<  ") + SignText;
+				}
+				Signs->AddInstance(FTransform(Orient(bStrictPlacement ? -Face : -N, FVector::UpVector), SB), true);
+				SignLabel->SetWorldLocationAndRotation(SB + FVector(0, 0, 150.f) + Face * (bStrictPlacement ? 10.f : 4.f), Face.Rotation());
+				SignLabel->SetText(FText::FromString(Text));
 				SignLabel->SetVisibility(true);
+				UE_LOG(LogTemp, Log, TEXT("NLGuide: sign \"%s\" at (%.0f, %.0f, %.0f) facing %.0f"), *Text, SB.X, SB.Y, SB.Z, Face.Rotation().Yaw);
 			}
 			UE_LOG(LogTemp, Log, TEXT("NLGuide: lantern %d at (%.0f, %.0f, %.0f), road %.2f, offset %.0f"), Count, Base.X, Base.Y, Base.Z, PathAt(P + N * RoadMid), Off);
 			++Count;

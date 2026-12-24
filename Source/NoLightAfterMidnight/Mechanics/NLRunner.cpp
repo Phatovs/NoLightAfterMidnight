@@ -26,7 +26,19 @@ ANLRunner::ANLRunner()
 	NL_DEFAULT_SOUND(ChaseStartScream, "runner_scream");
 	NL_DEFAULT_SOUND(ChaseLoopSound, "runner_chase_loop");
 	NL_DEFAULT_SOUND(KillSound, "kill");
+	NL_DEFAULT_SOUND(StepSound, "monster_step");
 	NL_DEFAULT_SOUND(RetreatSound, "runner_retreat");
+
+	static ConstructorHelpers::FObjectFinderOptional<UAnimSequence> IdleFinder(TEXT("/Game/Characters/Mannequins/Anims/Unarmed/MM_Idle.MM_Idle"));
+	Locomotion.Idle = IdleFinder.Get();
+	NL_DEFAULT_ANIM(Locomotion.WalkFwd, "AS_NL_Walk_Fwd");
+	NL_DEFAULT_ANIM(Locomotion.RunFwd, "AS_NL_Run_Fwd");
+	Locomotion.WalkStride = 215.f;
+	Locomotion.RunBlendStart = 120.f;
+	Locomotion.RunBlendEnd = 520.f;
+	Locomotion.FullWalkSpeed = 30.f;
+	Locomotion.RunStride = 300.f;
+	FNLJumpscareGrab::AddDefaultAttacks(AttackAnimations);
 
 	// UE mankeni (Manny/Quinn) kapsülün altına ve ileri bakacak şekilde hizala
 	GetMesh()->SetRelativeLocationAndRotation(FVector(0.f, 0.f, -90.f), FRotator(0.f, -90.f, 0.f));
@@ -49,7 +61,7 @@ ANLRunner::ANLRunner()
 
 	bUseControllerRotationYaw = false;
 	GetCharacterMovement()->bOrientRotationToMovement = true;
-	GetCharacterMovement()->RotationRate = FRotator(0.f, 720.f, 0.f);
+	GetCharacterMovement()->RotationRate = FRotator(0.f, 170.f, 0.f);
 
 	KillSphere = CreateDefaultSubobject<USphereComponent>(TEXT("KillSphere"));
 	KillSphere->SetupAttachment(GetCapsuleComponent());
@@ -79,6 +91,7 @@ void ANLRunner::BeginPlay()
 	KillSphere->SetSphereRadius(KillRadius);
 	KillSphere->OnComponentBeginOverlap.AddDynamic(this, &ANLRunner::OnKillSphereOverlap);
 	if (ChaseLoopSound) ChaseAudio->SetSound(ChaseLoopSound);
+	UNLClipAnimInstance::MakeVoicePositional(ChaseAudio);
 
 	if (USkeletalMesh* Body = GetMesh()->GetSkeletalMeshAsset())
 	{
@@ -86,10 +99,13 @@ void ANLRunner::BeginPlay()
 	}
 	BodyRig->SetRelativeLocationAndRotation(GetMesh()->GetRelativeLocation(), GetMesh()->GetRelativeRotation());
 	BodyRig->ApplyCreatureLook(GetDefault<UNLCreatureLooks>()->Runner);
+	if (!SpawnMontage && !KillMontage) Clips = UNLClipAnimInstance::Install(GetMesh(), Locomotion);
+	if (Clips) Clips->SetStepSound(StepSound, 1.f);
 	BodyRig->SetDriver(GetMesh());
 	FNLBodyPoseInput& In = BodyRig->GetPoseInput();
 	In.bHoldFlashlight = false;
 	In.IdleArmHold = 0.f;   // koşarken kollar serbestçe sallansın
+	In.bAnimatedArms = Clips != nullptr;
 
 	SetDormant(true);
 }
@@ -133,6 +149,19 @@ void ANLRunner::Tick(float DeltaSeconds)
 
 	if (!bChasing) return;
 
+	// Koşarken hırlar, ara ara (ve koşmaya başlarken) bağırır
+	{
+		FNLBodyPoseInput& In = BodyRig->GetPoseInput();
+		In.MouthTalk = 0.65f;
+		if (Clips)
+		{
+			GetCharacterMovement()->MaxWalkSpeed = ChaseSpeed * Clips->GetHeavyPace();
+			In.HeavyPhase = Clips->GetPhase();
+			In.HeavyAlpha = FMath::FInterpTo(In.HeavyAlpha, 1.f, DeltaSeconds, 3.f);
+		}
+		In.MouthOpen = FMath::Fmod(FMath::Max(ChaseDuration - ChaseTimer, 0.f), 3.4f) < 1.2f ? 1.f : 0.f;
+	}
+
 	ANLPlayerCharacter* Target = ChaseTarget.Get();
 	if (!Target || Target->GetMode() == ENLPlayerMode::Dead)
 	{
@@ -146,7 +175,19 @@ void ANLRunner::Tick(float DeltaSeconds)
 		RepathTimer = RepathInterval;
 		if (AAIController* AI = Cast<AAIController>(GetController()))
 		{
-			const EPathFollowingRequestResult::Type Result = AI->MoveToActor(Target, 10.f, false);
+			// Yakındaysa ve arada engel yoksa dosdoğru üstüne koşar: kapı eşiğindeki NavMesh boşluğunda ileri geri takılmasın
+			const FVector Here = GetActorLocation(), There = Target->GetActorLocation();
+			bool bStraight = FVector::Dist2D(Here, There) < 350.f && FMath::Abs(Here.Z - There.Z) < 80.f;
+			if (bStraight)
+			{
+				FHitResult Block;
+				FCollisionQueryParams Query(SCENE_QUERY_STAT(NLRunnerStraight), false, this);
+				Query.AddIgnoredActor(Target);
+				const UCapsuleComponent* Cap = GetCapsuleComponent();
+				bStraight = !GetWorld()->SweepSingleByChannel(Block, Here, FVector(There.X, There.Y, Here.Z), FQuat::Identity, ECC_Pawn,
+					FCollisionShape::MakeCapsule(Cap->GetScaledCapsuleRadius() * 0.8f, Cap->GetScaledCapsuleHalfHeight() * 0.7f), Query);
+			}
+			const EPathFollowingRequestResult::Type Result = AI->MoveToActor(Target, 10.f, false, !bStraight);
 			UE_LOG(LogNLRunner, Verbose, TEXT("Runner at %s, dist=%.0f, speed=%.0f, move=%d"),
 				*GetActorLocation().ToCompactString(), FVector::Dist(GetActorLocation(), Target->GetActorLocation()),
 				GetVelocity().Size(), int32(Result));
@@ -288,7 +329,7 @@ void ANLRunner::SetDormant(bool bDormant)
 		Grab.Stop();
 		FaceLight->SetVisibility(false);
 		FNLBodyPoseInput& In = BodyRig->GetPoseInput();
-		In.ReachAlphaL = In.ReachAlphaR = In.ElbowsOut = In.ExtraLean = 0.f;
+		In.ReachAlphaL = In.ReachAlphaR = In.ElbowsOut = In.ExtraLean = In.HeavyAlpha = 0.f;
 		SetActorLocation(GetActorLocation() - FVector(0.f, 0.f, 20000.f), false, nullptr, ETeleportType::TeleportPhysics);
 	}
 
@@ -351,19 +392,25 @@ void ANLRunner::KillTarget()
 	else
 	{
 		// Boğulmuş ile aynı jumpscare: kameranın önüne atılır, kollarıyla yakalar
-		SetActorEnableCollision(false);
-		Grab.Distance = JumpscareDistance;
-		Grab.Lunge = JumpscareLunge;
-		Grab.CameraShake = JumpscareCameraShake;
-		Grab.Begin(this, GetMesh(), Target ? Cast<APlayerController>(Target->GetController()) : nullptr);
-		GrabTimer = 0.f;
-		GrabDuration = FallbackKillDuration;
+		BeginGrab(Target ? Cast<APlayerController>(Target->GetController()) : nullptr);
 	}
 
 	if (ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>())
 	{
 		GM->TriggerGameOver(ENLGameOverReason::Runner, KillTime);
 	}
+}
+
+void ANLRunner::BeginGrab(APlayerController* Victim)
+{
+	SetActorHiddenInGame(false);
+	SetActorEnableCollision(false);
+	Grab.Distance = JumpscareDistance;
+	Grab.Lunge = JumpscareLunge;
+	Grab.CameraShake = JumpscareCameraShake;
+	Grab.Begin(this, GetMesh(), Victim);
+	GrabTimer = 0.f;
+	GrabDuration = Grab.Start(Clips, AttackAnimations, FallbackKillDuration);
 }
 
 void ANLRunner::BeginDoorAssault(ANLHideDoor* Door)
@@ -397,6 +444,6 @@ void ANLRunner::DoorKill(ANLPlayerCharacter* Target)
 	bDoorAssault = false;
 	ChaseTarget = Target;
 	SetDormant(false);
-	FaceLight->SetVisibility(true);
+	FaceLight->SetVisibility(!BodyRig->HasCreatureLook());   // takılı modelde yakalama kendi ışığını açar
 	KillTarget();
 }

@@ -88,6 +88,14 @@ public:
 	// Dönmemiş haldeki bakış yönü (kök + kameranın başlangıç yönü)
 	FRotator GetBaseViewRotation() const;
 	bool IsPowered() const;
+	// Bu nokta kameranın (ortadaki, dönmemiş) görüntüsünde mi: menzil, açı ve arada engel yok
+	bool CanSee(const FVector& Point, const AActor* Ignore = nullptr, float Range = 2200.f) const;
+	// Noktanın (dönmemiş) görüntüdeki yeri: -1..1, sağ ve yukarı artı. Kameranın arkasındaysa false.
+	bool ProjectToFeed(const FVector& Point, FVector2D& Out) const;
+	// Yolun ne kadarı bu kamerada görünür (0..1); bStartSeen: yolun başı görüntünün içinde mi
+	float GetSeenShare(const TArray<FVector>& Path, bool& bStartSeen, const AActor* Ignore = nullptr) const;
+	// Oyuncu masada ve şu an bu kameraya bakıyor
+	bool IsWatched() const { return bControlled; }
 
 	UPROPERTY(BlueprintAssignable, Category = "NL|Camera")
 	FNLOnCameraFlashed OnFlashed;
@@ -100,6 +108,8 @@ protected:
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<USceneCaptureComponent2D> SceneCapture;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<USpotLightComponent> DefenseLight;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UArrowComponent> DrownedSpawnPoint;
+	// Gece görüşünün kızılötesi ışığı: izlenen kameradaki yaratığı (Boğulmuş, Sabotajcı) karanlıktan ayırır. Sadece oyuncu masadayken yanar.
+	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<class UPointLightComponent> InfraredLight;
 	UPROPERTY(VisibleAnywhere, Category = "NL|Components") TObjectPtr<UNLPowerConsumerComponent> PowerConsumer;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Camera") FText CameraName = FText::FromString(TEXT("Cam01"));
@@ -108,17 +118,19 @@ protected:
 	// --- CCTV görünümü (gece görüşü: gri, kontrastlı, grenli) ---
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") bool bApplyCCTVLook = true;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVSaturation = 0.f;
-	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "3")) float CCTVContrast = 1.3f;
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "3")) float CCTVContrast = 1.25f;
+	// Karanlık yerleri açar (1 = kapalı): siluetler seçilsin
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0.5", ClampMax = "2")) float CCTVGamma = 1.f;
 	// Karanlık sahnede görüntüyü aydınlatır (gece görüşü hissi)
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "-5", ClampMax = "8")) float CCTVExposureBias = 1.f;
 	// Gece görüşü (EV, 0 = kapalı): karanlık level'da görüntünün sabit pozlaması; kamera ışığı yanınca kendiliğinden kısılır
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "8")) float NightVisionBoost = 0.f;
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV") FLinearColor CCTVTint = FLinearColor(0.95f, 1.f, 0.98f);
-	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVFilmGrain = 0.4f;
-	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVVignette = 0.7f;
-	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "8")) float CCTVBloom = 1.5f;
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVFilmGrain = 0.1f;
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "1")) float CCTVVignette = 0.35f;
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "8")) float CCTVBloom = 0.8f;
 	// Kenarlarda renk kayması (lens hatası)
-	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "5")) float CCTVChromaticAberration = 0.8f;
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0", ClampMax = "5")) float CCTVChromaticAberration = 0.2f;
 
 	// --- Yatay dönme (ekrandaki sağ/sol oklar) ---
 	// Ortadan sağa ve sola en fazla bu kadar döner (derece)
@@ -129,6 +141,9 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Pan", meta = (ClampMin = "1")) float ReturnSpeed = 25.f;
 	// Yanma efektinin süresi (sn)
 	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0.05")) float BurnDuration = 0.7f;
+
+	// Kızılötesi ışığın şiddeti (cd); 0 = kapalı
+	UPROPERTY(EditAnywhere, Category = "NL|CCTV", meta = (ClampMin = "0")) float InfraredIntensity = 2.2f;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashPeakIntensity = 80000.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashRiseTime = 0.06f;
@@ -147,6 +162,7 @@ protected:
 
 private:
 	void ApplyCCTVLook();
+	void UpdateInfrared();
 
 	float FlashElapsed = -1.f;
 	float CooldownRemaining = 0.f;

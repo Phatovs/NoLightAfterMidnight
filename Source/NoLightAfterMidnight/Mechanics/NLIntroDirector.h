@@ -41,6 +41,21 @@ public:
 	// Teknenin yanaştığı yer: rıhtım ortasından denize doğru bu kadar ileride
 	UPROPERTY(EditAnywhere, Category = "NL|Intro|Dock") float MooringAlong = 450.f;
 
+	// --- Level'e elle konmuş gemi (MainLevel) ---
+	// Doluysa oyuncu bu gemiyle tek başına gelir: sinematikte bu modelin kendisi yanaşır ve konduğu yerde kalır (ayrılmaz, mürettebat yok).
+	// Geminin pruvası karaya bakmalı (rıhtım yönünün tersi). Boşsa balıkçı teknesi oyuncuyu bırakıp gider.
+	UPROPERTY(EditInstanceOnly, Category = "NL|Intro|Ship") TObjectPtr<AActor> MooredShip;
+	// Oyuncunun güvertede durduğu yer: X pruvaya, Y rıhtıma doğru, Z sudan (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Intro|Ship") FVector ShipStand = FVector(155.f, 205.f, 122.f);
+	// Köşk içi planın kamerası (gemiye göre)
+	UPROPERTY(EditAnywhere, Category = "NL|Intro|Ship") FVector ShipCabinCamera = FVector(0.f, -40.f, 310.f);
+	UPROPERTY(EditAnywhere, Category = "NL|Intro|Ship") FRotator ShipCabinCameraRotation = FRotator(-5.f, 4.f, 0.f);
+	// Köşk ve güverte lambalarının yeri (gemiye göre)
+	UPROPERTY(EditAnywhere, Category = "NL|Intro|Ship") FVector ShipCabinLamp = FVector(76.f, 0.f, 408.f);
+	UPROPERTY(EditAnywhere, Category = "NL|Intro|Ship") FVector ShipDeckLamp = FVector(-228.f, 0.f, 500.f);
+	// Rıhtımdan plan kamerasının yeri (dünya). Sıfırsa rıhtım ölçülerinden hesaplanır
+	UPROPERTY(EditAnywhere, Category = "NL|Intro|Dock") FVector DockCamera = FVector::ZeroVector;
+
 	// --- Zamanlama (sn) ---
 	UPROPERTY(EditAnywhere, Category = "NL|Intro") float ArriveTime = 16.f;      // teknenin yanaştığı an
 	UPROPERTY(EditAnywhere, Category = "NL|Intro") float ShotBTime = 6.5f;       // köşkün içinden plan başlar
@@ -60,6 +75,7 @@ public:
 	// Sinematiksiz başlangıç (ölüm sonrası / devam): tekne yok. bMovePlayer: oyuncu rıhtımda başlar
 	void PlaceDocked(bool bMovePlayer);
 	bool IsPlaying() const { return bPlaying; }
+	void Skip() { if (bPlaying) Finish(true); }
 
 protected:
 	virtual void BeginPlay() override;
@@ -71,6 +87,7 @@ private:
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> BoatLantern;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UPointLightComponent> CabinLight;
 	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Wheel;
+	UPROPERTY(VisibleAnywhere) TObjectPtr<UStaticMeshComponent> Hull;
 	UPROPERTY(Transient) TObjectPtr<class ANLSeatedFigure> Captain;
 	UPROPERTY(Transient) TObjectPtr<class ANLSeatedFigure> Companion;
 	UPROPERTY(Transient) TObjectPtr<UAudioComponent> EngineAudio;
@@ -108,6 +125,11 @@ private:
 	FVector StepFrom, StepTo;
 	float StepYawFrom = 0.f, StepYawTo = 0.f;
 	float StandY = 110.f;   // oyuncunun teknedeki yeri (rıhtım tarafı, yerel Y)
+	FVector Stand = FVector::ZeroVector;   // aynı yer, üç eksende (tekneye göre)
+	float BobAmount = 1.f;
+	FTransform ShipHome;
+	void SetupShip();
+	void ShowPlacedShip(bool bShow);
 
 	TWeakObjectPtr<ANLPlayerCharacter> Player;
 

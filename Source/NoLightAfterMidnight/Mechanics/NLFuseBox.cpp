@@ -414,6 +414,12 @@ void ANLFuseBox::TickGauges(float DeltaSeconds)
 	}
 }
 
+void ANLFuseBox::ScriptSabotage()
+{
+	TWeakObjectPtr<ANLFuseBox> WeakThis(this);
+	if (!ANLSaboteur::RequestSabotage(GetWorld(), this, [WeakThis]() { if (WeakThis.IsValid()) WeakThis->SabotageWith(true); })) SabotageWith(true);
+}
+
 void ANLFuseBox::ScheduleNextTrip()
 {
 	TripTimer = FMath::FRandRange(MinTripInterval, FMath::Max(MinTripInterval, MaxTripInterval));

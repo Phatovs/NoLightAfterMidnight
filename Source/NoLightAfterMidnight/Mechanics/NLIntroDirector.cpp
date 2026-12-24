@@ -14,6 +14,7 @@
 #include "GameFramework/CharacterMovementComponent.h"
 #include "GameFramework/PlayerController.h"
 #include "Engine/StaticMesh.h"
+#include "Engine/StaticMeshActor.h"
 #include "Materials/MaterialInterface.h"
 #include "Sound/SoundAttenuation.h"
 #include "EngineUtils.h"
@@ -44,7 +45,7 @@ ANLIntroDirector::ANLIntroDirector()
 
 	// Eski balıkçı teknesi (X = pruva, orijin su çizgisinde): gövde, köşk, direk, bumba, güverte eşyaları tek mesh.
 	// Dümen ayrı mesh (kaptan çevirir). Kaptan ve yolcu: ANLSeatedFigure (BeginPlay).
-	UStaticMeshComponent* Hull = AddPart(TEXT("Hull"), nullptr, FVector::ZeroVector, FRotator::ZeroRotator, FVector::OneVector);
+	Hull = AddPart(TEXT("Hull"), nullptr, FVector::ZeroVector, FRotator::ZeroRotator, FVector::OneVector);
 	NL_KIT_MESH(Hull, "SM_NL_Trawler");
 	Wheel = AddPart(TEXT("Wheel"), nullptr, NLIntro::WheelCenter, FRotator::ZeroRotator, FVector::OneVector);
 	NL_KIT_MESH(Wheel, "SM_NL_TrawlerWheel");
@@ -111,8 +112,32 @@ void ANLIntroDirector::SetBoatVisible(bool bVisible)
 	if (Companion) Companion->SetActorHiddenInGame(!bVisible);
 }
 
+void ANLIntroDirector::ShowPlacedShip(bool bShow)
+{
+	if (!MooredShip) return;
+	MooredShip->SetActorHiddenInGame(!bShow);
+	MooredShip->SetActorEnableCollision(bShow);
+}
+
+void ANLIntroDirector::SetupShip()
+{
+	const AStaticMeshActor* A = Cast<AStaticMeshActor>(MooredShip);
+	const UStaticMeshComponent* Src = A ? A->GetStaticMeshComponent() : nullptr;
+	if (!Src || !Src->GetStaticMesh()) { UE_LOG(LogTemp, Warning, TEXT("NLIntro: MooredShip has no mesh, using the trawler")); MooredShip = nullptr; return; }
+	// Sinematikteki gövde, elle konan geminin aynısı: yanaşınca birebir onun yerine oturur
+	Hull->SetStaticMesh(Src->GetStaticMesh());
+	for (int32 i = 0; i < Src->GetNumMaterials(); ++i) Hull->SetMaterial(i, Src->GetMaterial(i));
+	for (UStaticMeshComponent* P : BoatParts) { if (P != Hull) { P->SetHiddenInGame(true); P->SetVisibility(false); } }
+	CabinLight->SetRelativeLocation(ShipCabinLamp);
+	CabinLight->SetAttenuationRadius(640.f);
+	BoatLantern->SetRelativeLocation(ShipDeckLamp);
+	BoatLantern->SetAttenuationRadius(1900.f);
+	BoatLantern->SetIntensity(24.f);
+}
+
 void ANLIntroDirector::SpawnCrew()
 {
+	if (MooredShip) return;
 	FActorSpawnParameters SP;
 	SP.Owner = this;
 	UMaterialInterface* Raincoat = LoadObject<UMaterialInterface>(nullptr, TEXT("/Game/Environment/Materials/MI_NL_Raincoat.MI_NL_Raincoat"));
@@ -154,6 +179,7 @@ void ANLIntroDirector::BeginPlay()
 		A.AttenuationShapeExtents = FVector(500.f, 0.f, 0.f);
 		A.FalloffDistance = 6000.f;
 	}
+	if (MooredShip) SetupShip();
 	ComputePoints();
 	SpawnCrew();
 	// Varsayılan: tekne rıhtımda (GameMode Play() ya da PlaceDocked() çağırır)
@@ -161,6 +187,7 @@ void ANLIntroDirector::BeginPlay()
 	BoatYaw = (-Dir).Rotation().Yaw;
 	LastYaw = BoatYaw;
 	ApplyBoatTransform();
+	if (MooredShip) { bGone = true; SetBoatVisible(false); }
 }
 
 void ANLIntroDirector::ComputePoints()
@@ -195,8 +222,15 @@ void ANLIntroDirector::ComputePoints()
 		S = A <= B ? 1.f : -1.f;
 		UE_LOG(LogTemp, Log, TEXT("NLIntro: ground under mooring spots: side+1 %.0f, side-1 %.0f -> side %+.0f"), A, B, S);
 	}
+	if (MooredShip) S = FVector::DotProduct(MooredShip->GetActorLocation() - DockCenter, N) >= 0.f ? 1.f : -1.f;
 	Side = N * S;
 	Moor = MoorFor(S);
+	if (MooredShip)
+	{
+		ShipHome = MooredShip->GetActorTransform();
+		Moor = FVector(ShipHome.GetLocation().X, ShipHome.GetLocation().Y, WaterZ);
+		Hull->SetRelativeTransform(ShipHome.GetRelativeTransform(FTransform(FRotator(0.f, (-Dir).Rotation().Yaw, 0.f), Moor)));
+	}
 
 	// Yaklaşma eğrisi: denizden, yana açık bir kavisle gelip rıhtıma paralel yanaşır
 	P2 = Moor + Dir * 1800.f;
@@ -207,8 +241,10 @@ void ANLIntroDirector::ComputePoints()
 	const FVector BoatRight = FRotationMatrix(FRotator(0.f, (-Dir).Rotation().Yaw, 0.f)).GetUnitAxis(EAxis::Y);
 	StandY = (FVector::DotProduct(-Side, BoatRight) >= 0.f ? 1.f : -1.f) * 108.f;
 
-	StepFrom = Moor + FVector(0, 0, NLIntro::DeckTop) + (-Dir) * NLIntro::StandX - Side * FMath::Abs(StandY);
-	StepTo = FVector(DockCenter.X, DockCenter.Y, DockCenter.Z) + Dir * (MooringAlong - NLIntro::StandX) + Side * (DockHalfWidth - 90.f);
+	Stand = FVector(NLIntro::StandX, StandY, NLIntro::DeckTop);
+	if (MooredShip) Stand = FVector(ShipStand.X, FMath::Sign(StandY) * ShipStand.Y, ShipStand.Z);
+	StepFrom = Moor + FVector(0, 0, Stand.Z) + (-Dir) * Stand.X - Side * FMath::Abs(Stand.Y);
+	StepTo = DockCenter + Dir * (FVector::DotProduct(Moor - DockCenter, Dir) - Stand.X) + Side * (DockHalfWidth - 90.f);
 	StepYawFrom = (-Side).Rotation().Yaw;
 	StepYawTo = (-Dir).Rotation().Yaw;
 	bComputed = true;
@@ -228,9 +264,9 @@ void ANLIntroDirector::ApplyBoatTransform()
 {
 	// Dalgada sallanma (+ rıhtıma çarpınca yana yatma). Büyük tekne: daha ağır, yavaş salınım
 	const float T = BobTime;
-	const float Z = 3.5f * FMath::Sin(T * 1.1f) + 1.2f * FMath::Sin(T * 2.0f + 0.7f);
-	const float Pitch = 1.2f * FMath::Sin(T * 0.8f) + 0.5f * FMath::Sin(T * 1.7f);
-	const float Roll = 2.0f * FMath::Sin(T * 0.95f + 1.f) + 3.5f * BumpKick * FMath::Sin(T * 6.f);
+	const float Z = BobAmount * (3.5f * FMath::Sin(T * 1.1f) + 1.2f * FMath::Sin(T * 2.0f + 0.7f));
+	const float Pitch = BobAmount * (1.2f * FMath::Sin(T * 0.8f) + 0.5f * FMath::Sin(T * 1.7f));
+	const float Roll = BobAmount * (2.0f * FMath::Sin(T * 0.95f + 1.f) + 3.5f * BumpKick * FMath::Sin(T * 6.f));
 	BoatRoot->SetWorldLocationAndRotation(BoatPos + FVector(0, 0, Z), FRotator(Pitch, BoatYaw, Roll));
 }
 
@@ -245,7 +281,11 @@ void ANLIntroDirector::Play()
 	bPlaying = true;
 	Time = 0.f;
 	Shot = -1;
+	bGone = false;
+	BobAmount = 1.f;
+	ShowPlacedShip(false);
 	SetBoatVisible(true);
+	if (MooredShip) Wheel->SetVisibility(false);
 
 	// Oyuncu sinematik boyunca gizli, kontrolsüz; rıhtımda bekler
 	P->SetCinematicMode(true);
@@ -279,6 +319,7 @@ void ANLIntroDirector::PlaceDocked(bool bMovePlayer)
 	bGone = true;
 	bDeparting = false;
 	SetBoatVisible(false);
+	ShowPlacedShip(true);
 	if (!bMovePlayer) return;
 	MovePlayerToDock();
 	UE_LOG(LogTemp, Log, TEXT("NLIntro: restart - player starts on the dock (no boat)"));
@@ -298,20 +339,22 @@ void ANLIntroDirector::SetShot(int32 NewShot)
 		break;
 	case 1:   // köşkün içinden, kaptanın arkasından: dümen, camlar, karşıda ada
 		CineCamera->AttachToComponent(BoatRoot, FAttachmentTransformRules::KeepRelativeTransform);
-		CineCamera->SetRelativeLocationAndRotation(FVector(-28.f, -72.f, 248.f), FRotator(-10.f, 14.f, 0.f));
+		if (MooredShip) CineCamera->SetRelativeLocationAndRotation(ShipCabinCamera, ShipCabinCameraRotation);
+		else CineCamera->SetRelativeLocationAndRotation(FVector(-28.f, -72.f, 248.f), FRotator(-10.f, 14.f, 0.f));
 		CineCamera->SetFieldOfView(84.f);
 		break;
 	case 2:   // rıhtımın öbür kenarından, gelip yanaşan tekneye çapraz bakar
 		CineCamera->AttachToComponent(RootComponent, FAttachmentTransformRules::KeepWorldTransform);
-		CineCamera->SetWorldLocation(DockCenter + Dir * (MooringAlong - 1050.f) - Side * (DockHalfWidth - 40.f) + Up * 190.f);
-		CineCamera->SetFieldOfView(52.f);
+		if (!DockCamera.IsZero()) CineCamera->SetWorldLocation(DockCamera);
+		else CineCamera->SetWorldLocation(DockCenter + Dir * (MooringAlong - 1050.f) - Side * (DockHalfWidth - 40.f) + Up * 190.f);
+		CineCamera->SetFieldOfView(MooredShip ? 62.f : 52.f);
 		break;
 	default: break;
 	}
 	// İlk karede doğrudan tekneye baksın (sonra yumuşak takip)
 	if (Shot != 1)
 	{
-		CineCamera->SetWorldRotation((BoatRoot->GetComponentLocation() + FVector(0, 0, 150.f) - CineCamera->GetComponentLocation()).Rotation());
+		CineCamera->SetWorldRotation((BoatRoot->GetComponentLocation() + FVector(0, 0, MooredShip ? 300.f : 150.f) - CineCamera->GetComponentLocation()).Rotation());
 	}
 	UE_LOG(LogTemp, Log, TEXT("NLIntro: shot %d at %.1f s"), Shot, Time);
 }
@@ -320,7 +363,7 @@ void ANLIntroDirector::UpdateCamera(float DeltaSeconds)
 {
 	if (Shot == 0 || Shot == 2)
 	{
-		const FVector Target = BoatRoot->GetComponentLocation() + FVector(0, 0, Shot == 0 ? 180.f : 140.f);
+		const FVector Target = BoatRoot->GetComponentLocation() + FVector(0, 0, Shot == 0 ? (MooredShip ? 270.f : 180.f) : (MooredShip ? 320.f : 140.f));
 		const FRotator Want = (Target - CineCamera->GetComponentLocation()).Rotation();
 		CineCamera->SetWorldRotation(FMath::RInterpTo(CineCamera->GetComponentRotation(), Want, DeltaSeconds, 2.2f));
 		if (Shot == 0)
@@ -355,6 +398,12 @@ void ANLIntroDirector::UpdateBoat(float DeltaSeconds)
 		BumpKick = 1.f;
 		UGameplayStatics::PlaySoundAtLocation(this, DockBumpSound, BoatPos + Side * -NLIntro::HalfBeam, FRotator::ZeroRotator, 1.f, 0.8f, 0.f, BoatAttenuation);
 		// Motor susmaz, rölantide bekler (yolcuyu bırakıp hemen gidecek)
+		if (MooredShip)
+		{
+			// Kendi gemisi: motoru durdurur, gemi burada bağlı kalır
+			if (EngineAudio) { EngineAudio->FadeOut(1.2f, 0.f); EngineAudio = nullptr; }
+			UGameplayStatics::PlaySoundAtLocation(this, EngineStopSound, BoatPos, FRotator::ZeroRotator, 1.f, 1.f, 0.f, BoatAttenuation);
+		}
 		if (EngineAudio) { EngineAudio->SetVolumeMultiplier(0.35f); EngineAudio->SetPitchMultiplier(0.62f); }
 		UE_LOG(LogTemp, Log, TEXT("NLIntro: boat docked, bump"));
 	}
@@ -429,7 +478,7 @@ void ANLIntroDirector::Finish(bool bSkipped)
 		// Geçildi: tekne rıhtımda, oyuncu rıhtımda; tekne yine de ayrılır
 		BoatPos = Moor;
 		BoatYaw = (-Dir).Rotation().Yaw;
-		SetBoatVisible(true);
+		if (!MooredShip) SetBoatVisible(true);
 		MovePlayerToDock();
 		if (LandTime < 0.f) LandTime = Time;
 		if (PC && PC->PlayerCameraManager) PC->PlayerCameraManager->StartCameraFade(1.f, 0.f, 1.f, FLinearColor::Black, false, false);
@@ -450,6 +499,16 @@ void ANLIntroDirector::Finish(bool bSkipped)
 void ANLIntroDirector::StartDeparture()
 {
 	if (bDeparting || bGone) return;
+	if (MooredShip)
+	{
+		// Gemi ayrılmaz: level'e elle konan geminin kendisi görünür
+		bGone = true;
+		if (EngineAudio) { EngineAudio->FadeOut(1.f, 0.f); EngineAudio = nullptr; }
+		SetBoatVisible(false);
+		ShowPlacedShip(true);
+		UE_LOG(LogTemp, Log, TEXT("NLIntro: ship stays at the dock"));
+		return;
+	}
 	bDeparting = true;
 	DepartTime = 0.f;
 	if (!EngineAudio)
@@ -561,7 +620,7 @@ void ANLIntroDirector::Tick(float DeltaSeconds)
 	const float SA = FMath::SmoothStep(0.f, 1.f, A);
 
 	// Tekne sallandıkça oyuncu da üstünde sallanır (inmeden önce)
-	const FVector OnBoat = BoatRoot->GetComponentTransform().TransformPosition(FVector(NLIntro::StandX, StandY, NLIntro::DeckTop)) + FVector(0, 0, HH);
+	const FVector OnBoat = BoatRoot->GetComponentTransform().TransformPosition(Stand) + FVector(0, 0, HH);
 	const FVector OnDock = StepTo + FVector(0, 0, HH + 2.f);
 	FVector Pos = FMath::Lerp(OnBoat, OnDock, SA);
 	Pos.Z += 30.f * FMath::Sin(PI * SA);
@@ -589,6 +648,20 @@ void ANLIntroDirector::Tick(float DeltaSeconds)
 	const float BackYaw = Companion ? (Companion->GetActorLocation() - P->GetActorLocation()).Rotation().Yaw : StepYawFrom + 180.f;
 	const float LookBack = FMath::SmoothStep(0.f, 1.f, FMath::Clamp((After + 0.2f) / 1.0f, 0.f, 1.f));
 	const float TurnIsland = FMath::SmoothStep(0.f, 1.f, FMath::Clamp((After - 2.6f) / 1.6f, 0.f, 1.f));
+	if (MooredShip)
+	{
+		// Tek başına geldi: el sallayan yok, inince doğrudan adaya döner. Bu sırada sallantı diner, geminin lambaları söner
+		const float Turn = FMath::SmoothStep(0.f, 1.f, FMath::Clamp((After - 0.2f) / 1.8f, 0.f, 1.f));
+		Yaw = StepYawFrom + FMath::FindDeltaAngleDegrees(StepYawFrom, StepYawTo) * Turn;
+		Pitch = After > 0.f ? FMath::Lerp(-16.f, -2.f, Turn) : FMath::Lerp(-10.f, -16.f, SA);
+		const float Calm = 1.f - FMath::SmoothStep(0.f, 1.f, FMath::Clamp((After + 0.5f) / 3.f, 0.f, 1.f));
+		if (A >= 1.f) BobAmount = Calm;
+		BoatLantern->SetIntensity(24.f * Calm);
+		CabinLight->SetIntensity(5.f * Calm);
+		C->SetControlRotation(FRotator(Pitch, Yaw, 0.f));
+		if (After >= 2.8f) Finish(false);
+		return;
+	}
 	if (After > -0.2f)
 	{
 		const float Y1 = StepYawFrom + FMath::FindDeltaAngleDegrees(StepYawFrom, BackYaw) * LookBack;

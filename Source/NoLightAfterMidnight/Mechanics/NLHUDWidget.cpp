@@ -1,4 +1,5 @@
 #include "NLHUDWidget.h"
+#include "NLNightScript.h"
 #include "NLGameMode.h"
 #include "NLPlayerCharacter.h"
 #include "NLSecurityDesk.h"
@@ -190,6 +191,15 @@ void UNLHUDWidget::BuildDefaultLayout()
 		GameOverPanel = GO;
 	}
 
+	// ---- Oyun sonu kararması (kamera ekranı dahil her şeyin üstünde, yazının altında) ----
+	{
+		UBorder* End = WidgetTree->ConstructWidget<UBorder>(UBorder::StaticClass(), TEXT("EndingPanel"));
+		End->SetBrushColor(FLinearColor::Black);
+		FillCanvas(Root, End);
+		End->SetVisibility(ESlateVisibility::Collapsed);
+		EndingPanel = End;
+	}
+
 	CenterMessageText = MakeText(Root, TEXT("CenterMessageText"), TEXT(""), 64, FVector2D(0.5f, 0.45f), FVector2D(0.5f, 0.5f), FVector2D::ZeroVector);
 	CenterMessageText->SetJustification(ETextJustify::Center);
 
@@ -290,7 +300,7 @@ void UNLHUDWidget::BuildCameraLayout(UCanvasPanel* Root)
 	// --- Filtre katmanları: tarama çizgileri, kayan bant, karıncalanma, köşe kararması ---
 	if (UTexture2D* ScanTex = MakeProceduralTexture(2, 4, [](int32, int32 Y)
 		{
-			const uint8 A = Y == 0 ? 70 : (Y == 1 ? 18 : 0);
+			const uint8 A = Y == 0 ? 30 : (Y == 1 ? 8 : 0);
 			return FColor(0, 0, 0, A);
 		}, true))
 	{
@@ -307,7 +317,7 @@ void UNLHUDWidget::BuildCameraLayout(UCanvasPanel* Root)
 	{
 		FeedRollBar = WidgetTree->ConstructWidget<UImage>(UImage::StaticClass(), TEXT("FeedRollBar"));
 		FeedRollBar->SetBrush(MakeTextureBrush(RollTex, FVector2D(1, 64), false));
-		FeedRollBar->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, 0.045f));
+		FeedRollBar->SetColorAndOpacity(FLinearColor(1.f, 1.f, 1.f, 0.025f));
 		UCanvasPanelSlot* OverlaySlot = Cam->AddChildToCanvas(FeedRollBar);
 		OverlaySlot->SetAnchors(FAnchors(0.f, 0.f, 1.f, 0.f));
 		OverlaySlot->SetOffsets(FMargin(0.f, 0.f, 0.f, 180.f));
@@ -336,7 +346,7 @@ void UNLHUDWidget::BuildCameraLayout(UCanvasPanel* Root)
 			const float NY = (Y + 0.5f) / 64.f - 1.f;
 			const float D = FMath::Sqrt(NX * NX + NY * NY) / UE_SQRT_2;
 			const float T = FMath::SmoothStep(0.38f, 1.f, D);
-			return FColor(0, 0, 0, uint8(FMath::Clamp(FMath::Pow(T, 1.1f) * 245.f, 0.f, 255.f)));
+			return FColor(0, 0, 0, uint8(FMath::Clamp(FMath::Pow(T, 1.1f) * 185.f, 0.f, 255.f)));
 		}, false))
 	{
 		VigTex->AddressX = TA_Clamp;
@@ -464,7 +474,7 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 		}
 		if (CameraFeedImage)
 		{
-			const float Flicker = FMath::FRandRange(0.9f, 1.f) * (1.f - 0.5f * Static) * (1.f - Interf * FMath::FRandRange(0.f, 0.35f));
+			const float Flicker = FMath::FRandRange(0.97f, 1.f) * (1.f - 0.5f * Static) * (1.f - Interf * FMath::FRandRange(0.f, 0.35f));
 			CameraFeedImage->SetColorAndOpacity(FLinearColor(Flicker, Flicker, Flicker, 1.f));
 			// Parazit: görüntü titrer, yer yer kayar (ama hiç gitmez)
 			const bool bTear = Interf > 0.05f && FMath::FRand() < Interf * 0.5f;
@@ -498,7 +508,7 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 	// Sağ üst: gece (kamera seçimi sağ alttaki haritada)
 	if (CameraMapText && GM)
 	{
-		CameraMapText->SetText(FText::FromString(FString::Printf(TEXT("NIGHT %d/%d"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays())));
+		CameraMapText->SetText(FText::FromString(GM->GetTotalDays() <= 1 ? FString(TEXT("NIGHT 1")) : FString::Printf(TEXT("NIGHT %d/%d"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays())));
 	}
 
 	// Orta: nişangah ışık hazır mı
@@ -545,6 +555,12 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 
 // ------------------------------------------------------------------ Yaşam döngüsü
 
+void UNLHUDWidget::NativeDestruct()
+{
+	if (UGameViewportClient* VC = GetWorld() ? GetWorld()->GetGameViewport() : nullptr) VC->bDisableWorldRendering = false;
+	Super::NativeDestruct();
+}
+
 void UNLHUDWidget::NativeConstruct()
 {
 	Super::NativeConstruct();
@@ -585,7 +601,7 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	// --- Gün & saat ---
 	if (GM)
 	{
-		if (DayText) DayText->SetText(FText::FromString(FString::Printf(TEXT("NIGHT %d / %d"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays())));
+		if (DayText) DayText->SetText(FText::FromString(GM->GetTotalDays() <= 1 ? FString(TEXT("NIGHT 1")) : FString::Printf(TEXT("NIGHT %d / %d"), FMath::Max(1, GM->GetCurrentDay()), GM->GetTotalDays())));
 		int32 H = 0, M = 0;
 		if (ClockText && GetClock(H, M))
 		{
@@ -644,6 +660,8 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 	const bool bAtMonitor = Player->IsAtMonitor();
 	SetShown(CameraPanel, bAtMonitor && bHasPower);
 	SetShown(NoPowerPanel, bAtMonitor && !bHasPower);
+	// Kamera görüntüsü bütün ekranı kaplar: arkadaki oda boşuna çizilmesin (güç kameraya kalır)
+	if (UGameViewportClient* VC = GetWorld()->GetGameViewport()) VC->bDisableWorldRendering = CameraPanel && bAtMonitor && bHasPower;
 
 	if (bAtMonitor && bHasPower)
 	{
@@ -705,6 +723,14 @@ void UNLHUDWidget::NativeTick(const FGeometry& MyGeometry, float InDeltaTime)
 		}
 	}
 
+	// --- Oyun sonu ---
+	if (EndingTime >= 0.f)
+	{
+		EndingTime += InDeltaTime;
+		if (EndingPanel) EndingPanel->SetRenderOpacity(FMath::SmoothStep(0.f, 2.5f, EndingTime));
+		if (CenterMessageText) CenterMessageText->SetRenderOpacity(FMath::SmoothStep(0.8f, 2.8f, EndingTime) * (1.f - FMath::SmoothStep(EndingLength - 2.2f, EndingLength - 0.6f, EndingTime)));
+	}
+
 	// --- Orta mesaj soluklaşması ---
 	if (CenterMessageText && !bPersistentMessage && CenterMessageTimer > 0.f)
 	{
@@ -726,7 +752,7 @@ void UNLHUDWidget::ShowCenterMessage(const FString& Message, bool bPersistent)
 
 void UNLHUDWidget::HandleDayStarted(int32 Day)
 {
-	ShowCenterMessage(FString::Printf(TEXT("DAY %d"), Day), false);
+	ShowCenterMessage(FString::Printf(TEXT("%s %d"), GetDefault<UNLNightSettings>()->bSingleNight ? TEXT("NIGHT") : TEXT("DAY"), Day), false);
 }
 
 void UNLHUDWidget::HandleDayEnded(int32 Day)
@@ -742,7 +768,12 @@ void UNLHUDWidget::HandleGameOverScreen(ENLGameOverReason Reason)
 
 void UNLHUDWidget::HandleGameWon()
 {
-	ShowCenterMessage(TEXT("THE LIGHT NEVER WENT OUT.\nALL 7 NIGHTS SURVIVED"), true);
+	const ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>();
+	ShowCenterMessage(GM && GM->GetTotalDays() <= 1 ? TEXT("06:00 AM\nYOU SURVIVED THE NIGHT") : TEXT("THE LIGHT NEVER WENT OUT.\nALL 7 NIGHTS SURVIVED"), true);
+	if (GM) EndingLength = GM->GetEndingDuration();
+	EndingTime = 0.f;
+	if (CenterMessageText) CenterMessageText->SetRenderOpacity(0.f);
+	if (EndingPanel) { EndingPanel->SetRenderOpacity(0.f); EndingPanel->SetVisibility(ESlateVisibility::HitTestInvisible); }
 }
 
 // ------------------------------------------------------------------ Etkileşim işaretleri

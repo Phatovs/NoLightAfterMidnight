@@ -1,4 +1,5 @@
 #include "NLFlashlightComponent.h"
+#include "NLDread.h"
 #include "NLDefaults.h"
 #include "Kismet/GameplayStatics.h"
 
@@ -53,8 +54,21 @@ void UNLFlashlightComponent::TickComponent(float DeltaTime, ELevelTick TickType,
 		return;
 	}
 
+	const UNLDreadSubsystem* Dread = UNLDreadSubsystem::Get(this);
+	const float Threat = Dread ? Dread->GetThreat() * ThreatFlicker : 0.f;
+	if (Threat > 0.05f)
+	{
+		FlickerTimer -= DeltaTime;
+		if (FlickerTimer <= 0.f)
+		{
+			const bool bDark = FMath::FRand() < Threat * 0.6f;
+			FlickerTimer = bDark ? FMath::FRandRange(0.05f, 0.1f + 0.3f * Threat) : FMath::FRandRange(0.08f, 0.6f - 0.4f * Threat);
+			StutterMul = bDark ? 0.03f : FMath::FRandRange(1.f - 0.5f * Threat, 1.f);
+			SetIntensity(OnIntensity * StutterMul);
+		}
+	}
 	// Pil azalınca titreme
-	if (GetBatteryPercent() < FlickerThreshold)
+	else if (GetBatteryPercent() < FlickerThreshold)
 	{
 		FlickerTimer -= DeltaTime;
 		if (FlickerTimer <= 0.f)

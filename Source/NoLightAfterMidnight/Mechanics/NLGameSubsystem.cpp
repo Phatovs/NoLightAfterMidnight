@@ -35,6 +35,7 @@ UNLGameSubsystem* UNLGameSubsystem::Get(const UObject* WorldContext)
 
 void UNLGameSubsystem::StartNewGame(const UObject* WorldContext)
 {
+	HintsShown.Reset();
 	// Yeni oyun: rıhtım sinematiğiyle 1. gece (kayıt gece başlayınca yazılır)
 	UGameplayStatics::OpenLevel(WorldContext, FName(*GameLevel));
 }

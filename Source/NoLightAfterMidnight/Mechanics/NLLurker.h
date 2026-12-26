@@ -50,7 +50,9 @@ public:
 	// Hemen belirir (test için). CamIndex < 0: rastgele kamera
 	void AppearNow(int32 CamIndex = -1);
 	// Tek gecelik oynanış (NLNightScript): kendiliğinden belirmez
-	void SetScripted() { bScripted = true; }
+	void SetScripted() { bScripted = true; bAllowOverlap = false; }
+	// Gecenin sonunda: Boğulmuş kameradayken / Koşucu gelirken de belirir ve süresi işler
+	void SetAllowOverlap(bool bAllow) { bAllowOverlap = bAllow; }
 	void ScriptAppear(int32 InHits, float Seconds);
 	bool IsScriptIdle() const { return State == ENLLurkerState::Inactive || (State == ENLLurkerState::Waiting && !bScriptPending); }
 	// Test: bulunduğu yerde saldırıya kalan süre
@@ -136,6 +138,7 @@ private:
 	int32 Hits = 0;
 	bool bScripted = false;
 	bool bScriptPending = false;
+	bool bAllowOverlap = false;
 	int32 CameraIndex = INDEX_NONE;
 	bool bFirstAppearance = true;
 	float JumpscareTimer = 0.f;

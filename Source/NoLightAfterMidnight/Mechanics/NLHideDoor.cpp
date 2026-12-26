@@ -382,7 +382,8 @@ void ANLHideDoor::BeginHold(ANLPlayerCharacter* Player, ANLRunner* Runner)
 	HoldPlayer = Player;
 	HoldRunner = Runner;
 	ChecksPassed = 0;
-	MissesLeft = ANLNightScript::Get(GetWorld()) ? GetDefault<UNLNightSettings>()->DoorMisses : 0;
+	const ANLNightScript* Script = ANLNightScript::Get(GetWorld());
+	MissesLeft = Script ? Script->GetPlan().DoorMisses : 0;
 	NeedlePos = 0.f;
 	UE_LOG(LogNLDoor, Log, TEXT("Hold the door: started (%d checks)"), NumChecks);
 

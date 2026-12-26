@@ -116,9 +116,9 @@ protected:
 
 private:
 	int32 CurrentDay = 0;
-	// Tek gecelik oynanış (Project Settings > NL Single Night); boşsa 7 gecelik oyun
+	// Sıralı geceler (Project Settings > NL Nights); boşsa rastgele olaylı 7 gecelik oyun
 	UPROPERTY(Transient) TObjectPtr<class ANLNightScript> NightScript;
-	bool WantsSingleNight() const;
+	bool WantsScriptedNights() const;
 	float DayTimeRemaining = 0.f;
 	bool bDayActive = false;
 	bool bGameOver = false;

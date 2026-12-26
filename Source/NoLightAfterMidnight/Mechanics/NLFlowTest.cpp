@@ -128,8 +128,8 @@ namespace NLFlowTest
 			if (bMenu && T > 2.f) { UE_LOG(LogTemp, Log, TEXT("NLTest FLOW menu: progress %d, night %d"), Sub->HasProgress(), Sub->GetSavedNight()); Next(TEXT("back in the menu, CONTINUE pressed")); Sub->ContinueGame(W); }
 			break;
 		case 7:
-			if (bMain && Day >= 2 && T > 2.f && Day < 7) { if (Since > 1.0) { Shot(); UE_LOG(LogTemp, Log, TEXT("NLTest FLOW night %d, intro %d"), Day, Intro && Intro->IsPlaying()); StepStart = FPlatformTime::Seconds() + 14.0; PC->ConsoleCommand(TEXT("NLDebugEndDayIn 0.5")); } }
-			else if (Day == 7) { Next(TEXT("night 7")); PC->ConsoleCommand(TEXT("NLDebugEndDayIn 3")); }
+			if (bMain && Day >= 2 && T > 2.f && Day < GM->GetTotalDays()) { if (Since > 1.0) { Shot(); UE_LOG(LogTemp, Log, TEXT("NLTest FLOW night %d, intro %d"), Day, Intro && Intro->IsPlaying()); StepStart = FPlatformTime::Seconds() + 14.0; PC->ConsoleCommand(TEXT("NLDebugEndDayIn 0.5")); } }
+			else if (GM && Day == GM->GetTotalDays()) { Next(TEXT("last night")); PC->ConsoleCommand(TEXT("NLDebugEndDayIn 3")); }
 			break;
 		case 8:
 			if (GM && GM->IsGameWon()) { if (FPlatformTime::Seconds() - LastShot > 1.6) Shot(); }

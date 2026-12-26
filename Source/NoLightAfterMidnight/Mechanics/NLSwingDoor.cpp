@@ -1,4 +1,5 @@
 #include "NLSwingDoor.h"
+#include "NLRunner.h"
 #include "NLDefaults.h"
 #include "NLPlayerCharacter.h"
 #include "Components/StaticMeshComponent.h"
@@ -53,6 +54,7 @@ void ANLSwingDoor::SetOpen(bool bNewOpen, bool bInstant)
 void ANLSwingDoor::Interact(ANLPlayerCharacter* Player)
 {
 	SetOpen(!bOpen);
+	ANLRunner::MakeNoise(this, Leaf->Bounds.Origin, 700.f);
 }
 
 FText ANLSwingDoor::GetInteractPrompt(const ANLPlayerCharacter* Player) const

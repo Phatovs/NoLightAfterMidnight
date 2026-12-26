@@ -122,6 +122,8 @@ private:
 	float SwitchStaticTimer = 0.f;
 	int32 LastCameraIndex = INDEX_NONE;
 	UPROPERTY(Transient) TArray<TObjectPtr<UImage>> BatterySegments;
+	// Ortak hattın yükü (kamera ekranı, sol alt): %100'de hat birkaç saniye çöker
+	UPROPERTY(Transient) TObjectPtr<UTextBlock> LoadText;
 	UPROPERTY(Transient) TArray<TObjectPtr<UImage>> ReticleParts;
 	UPROPERTY(Transient) TArray<TObjectPtr<UTexture2D>> GeneratedTextures;
 

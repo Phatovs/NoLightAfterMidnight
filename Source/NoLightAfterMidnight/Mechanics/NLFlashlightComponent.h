@@ -47,6 +47,8 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Flashlight") float OutdoorDrainMultiplier = 2.f;
 	// Oyuncunun üstünde bu mesafede tavan yoksa dışarıda sayılır (cm)
 	UPROPERTY(EditAnywhere, Category = "NL|Flashlight") float RoofCheckHeight = 1500.f;
+	// Bir yaratık yakındayken fener tekler (0 = kapalı, 1 = dibindeyken çoğu zaman sönük). Yaratığı kovmaya yine yeter.
+	UPROPERTY(EditAnywhere, Category = "NL|Flashlight", meta = (ClampMin = "0", ClampMax = "1")) float ThreatFlicker = 0.7f;
 
 	// Açma sesi (OffSound boşsa kapamada da çalar)
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> ToggleSound;

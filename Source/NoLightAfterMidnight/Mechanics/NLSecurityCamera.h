@@ -149,6 +149,8 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashRiseTime = 0.06f;
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashFadeTime = 1.6f;
 	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashCooldown = 2.f;
+	// Her parlamanın ortak hatta bindirdiği yük (0-1; 1 = hat çöker). Yalnız sıralı gecelerde.
+	UPROPERTY(EditAnywhere, Category = "NL|Light") float FlashLoad = 0.2f;
 
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> FlashSound;
 	// Elektrik yokken / cooldown'dayken SPACE'e basılırsa

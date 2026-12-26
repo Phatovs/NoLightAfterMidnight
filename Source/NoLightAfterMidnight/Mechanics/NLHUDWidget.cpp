@@ -417,6 +417,8 @@ void UNLHUDWidget::BuildCameraLayout(UCanvasPanel* Root)
 
 		FuelPercentText = MakeText(Cam, TEXT("FuelPercentText"), TEXT("100%"), 18, FVector2D(0, 1), FVector2D(0, 1), FVector2D(120, -36), White);
 		FuelPercentText->SetFont(CCTVFont(18));
+		LoadText = MakeText(Cam, TEXT("LoadText"), TEXT("LOAD 0%"), 18, FVector2D(0, 1), FVector2D(0, 1), FVector2D(200, -36), White);
+		LoadText->SetFont(CCTVFont(18));
 	}
 
 	// --- Sağ alt: kayıt tarihi ve saati ---
@@ -536,6 +538,16 @@ void UNLHUDWidget::TickCameraOverlay(const FGeometry& MyGeometry, float InDeltaT
 		}
 		if (FuelPercentText) FuelPercentText->SetText(FText::FromString(FString::Printf(TEXT("%d%%"), FMath::RoundToInt(Fuel * 100.f))));
 		if (FuelBar) FuelBar->SetPercent(Fuel);
+	}
+
+	if (LoadText)
+	{
+		const UNLPowerSubsystem* Grid = GetWorld()->GetSubsystem<UNLPowerSubsystem>();
+		const float Load = Grid ? Grid->GetLoad() : 0.f;
+		SetShown(LoadText, GM && GM->GetNightScript());
+		LoadText->SetText(FText::FromString(FString::Printf(TEXT("LOAD %d%%"), FMath::RoundToInt(Load * 100.f))));
+		const bool bHigh = Load > 0.7f;
+		LoadText->SetColorAndOpacity(bHigh ? FLinearColor(1.f, 0.25f, 0.15f, FMath::Fmod(Now, 0.6f) > 0.3f ? 0.35f : 1.f) : FLinearColor(0.92f, 0.92f, 0.92f, 1.f));
 	}
 
 	// Sağ alt: YYYY-AA-GG SS:DD
@@ -752,7 +764,7 @@ void UNLHUDWidget::ShowCenterMessage(const FString& Message, bool bPersistent)
 
 void UNLHUDWidget::HandleDayStarted(int32 Day)
 {
-	ShowCenterMessage(FString::Printf(TEXT("%s %d"), GetDefault<UNLNightSettings>()->bSingleNight ? TEXT("NIGHT") : TEXT("DAY"), Day), false);
+	ShowCenterMessage(FString::Printf(TEXT("%s %d"), GetDefault<UNLNightSettings>()->bScriptedNights ? TEXT("NIGHT") : TEXT("DAY"), Day), false);
 }
 
 void UNLHUDWidget::HandleDayEnded(int32 Day)
@@ -769,7 +781,7 @@ void UNLHUDWidget::HandleGameOverScreen(ENLGameOverReason Reason)
 void UNLHUDWidget::HandleGameWon()
 {
 	const ANLGameMode* GM = GetWorld()->GetAuthGameMode<ANLGameMode>();
-	ShowCenterMessage(GM && GM->GetTotalDays() <= 1 ? TEXT("06:00 AM\nYOU SURVIVED THE NIGHT") : TEXT("THE LIGHT NEVER WENT OUT.\nALL 7 NIGHTS SURVIVED"), true);
+	ShowCenterMessage(GM && GM->GetTotalDays() <= 1 ? FString(TEXT("06:00 AM\nYOU SURVIVED THE NIGHT")) : FString::Printf(TEXT("THE LIGHT NEVER WENT OUT.\nALL %d NIGHTS SURVIVED"), GM ? GM->GetTotalDays() : 7), true);
 	if (GM) EndingLength = GM->GetEndingDuration();
 	EndingTime = 0.f;
 	if (CenterMessageText) CenterMessageText->SetRenderOpacity(0.f);

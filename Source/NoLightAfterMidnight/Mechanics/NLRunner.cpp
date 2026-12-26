@@ -16,6 +16,8 @@
 #include "NavigationSystem.h"
 #include "NavigationPath.h"
 #include "NLHideDoor.h"
+#include "NLDread.h"
+#include "EngineUtils.h"
 #include "Components/PointLightComponent.h"
 
 DEFINE_LOG_CATEGORY_STATIC(LogNLRunner, Log, All);
@@ -147,15 +149,16 @@ void ANLRunner::Tick(float DeltaSeconds)
 		return;
 	}
 
+	if (bLeaving) { TickLeave(DeltaSeconds); return; }
 	if (!bChasing) return;
 
 	// Koşarken hırlar, ara ara (ve koşmaya başlarken) bağırır
 	{
 		FNLBodyPoseInput& In = BodyRig->GetPoseInput();
 		In.MouthTalk = 0.65f;
+		GetCharacterMovement()->MaxWalkSpeed = ChaseSpeed * (Clips ? Clips->GetHeavyPace() : 1.f);
 		if (Clips)
 		{
-			GetCharacterMovement()->MaxWalkSpeed = ChaseSpeed * Clips->GetHeavyPace();
 			In.HeavyPhase = Clips->GetPhase();
 			In.HeavyAlpha = FMath::FInterpTo(In.HeavyAlpha, 1.f, DeltaSeconds, 3.f);
 		}
@@ -169,49 +172,226 @@ void ANLRunner::Tick(float DeltaSeconds)
 		return;
 	}
 
-	RepathTimer -= DeltaSeconds;
-	if (RepathTimer <= 0.f)
-	{
-		RepathTimer = RepathInterval;
-		if (AAIController* AI = Cast<AAIController>(GetController()))
-		{
-			// Yakındaysa ve arada engel yoksa dosdoğru üstüne koşar: kapı eşiğindeki NavMesh boşluğunda ileri geri takılmasın
-			const FVector Here = GetActorLocation(), There = Target->GetActorLocation();
-			bool bStraight = FVector::Dist2D(Here, There) < 350.f && FMath::Abs(Here.Z - There.Z) < 80.f;
-			if (bStraight)
-			{
-				FHitResult Block;
-				FCollisionQueryParams Query(SCENE_QUERY_STAT(NLRunnerStraight), false, this);
-				Query.AddIgnoredActor(Target);
-				const UCapsuleComponent* Cap = GetCapsuleComponent();
-				bStraight = !GetWorld()->SweepSingleByChannel(Block, Here, FVector(There.X, There.Y, Here.Z), FQuat::Identity, ECC_Pawn,
-					FCollisionShape::MakeCapsule(Cap->GetScaledCapsuleRadius() * 0.8f, Cap->GetScaledCapsuleHalfHeight() * 0.7f), Query);
-			}
-			const EPathFollowingRequestResult::Type Result = AI->MoveToActor(Target, 10.f, false, !bStraight);
-			UE_LOG(LogNLRunner, Verbose, TEXT("Runner at %s, dist=%.0f, speed=%.0f, move=%d"),
-				*GetActorLocation().ToCompactString(), FVector::Dist(GetActorLocation(), Target->GetActorLocation()),
-				GetVelocity().Size(), int32(Result));
-		}
-	}
+	TickHunt(Target, DeltaSeconds);
+	if (!bChasing) return;
 
-	// Mesafe kontrolü (overlap kaçarsa yedek)
-	if (FVector::DistSquared(GetActorLocation(), Target->GetActorLocation()) < FMath::Square(KillRadius))
+	// Mesafe kontrolü (overlap kaçarsa yedek). Oturan oyuncunun dibine kadar yürüyemez: biraz daha uzaktan yakalar.
+	const float Reach = Target->GetMode() == ENLPlayerMode::Seated ? SniffDistance + 60.f : KillRadius;
+	if (CanCatch() && FVector::DistSquared(GetActorLocation(), Target->GetActorLocation()) < FMath::Square(Reach))
 	{
 		KillTarget();
 		return;
 	}
 
 	ChaseTimer -= DeltaSeconds;
-	if (ChaseDuration > 0.f && ChaseTimer <= 0.f)
+	if (ChaseDuration > 0.f && ChaseTimer <= 0.f) BeginLeave();
+}
+
+// ------------------------------------------------------------------ Kör av
+
+void ANLRunner::MakeNoise(const UObject* Context, const FVector& Location, float Radius, bool bLure)
+{
+	UWorld* W = Context ? Context->GetWorld() : nullptr;
+	if (!W) return;
+	for (TActorIterator<ANLRunner> It(W); It; ++It)
 	{
-		UGameplayStatics::PlaySoundAtLocation(this, RetreatSound, GetActorLocation());
-		StopChase();
+		if (!It->bChasing || FVector::Dist(It->GetActorLocation(), Location) > Radius * It->HearingScale) continue;
+		// Oyuncuyu duyarken uzaktaki patlamaya dönmez
+		if (bLure && It->ChargeLeft > 0.f) continue;
+		UE_LOG(LogNLRunner, Log, TEXT("Runner heard a noise %.0f cm away%s"), FVector::Dist(It->GetActorLocation(), Location), bLure ? TEXT(" (lure)") : TEXT(""));
+		It->Hear(Location, false);
+		if (bLure) It->HeardAge = 10.f;   // oyuncunun yeri değil: yakalama sayılmaz
 	}
+}
+
+void ANLRunner::Hear(const FVector& Location, bool bCharge)
+{
+	HeardAt = Location;
+	HeardAge = 0.f;
+	LostTime = 0.f;
+	Hunt = EHunt::Go;
+	if (!bCharge) return;
+	if (ChargeLeft <= 0.f && ScreamCooldown <= 0.f)
+	{
+		ScreamCooldown = 14.f;
+		UGameplayStatics::PlaySoundAtLocation(this, ChaseStartScream, GetActorLocation());
+		UE_LOG(LogNLRunner, Log, TEXT("Runner heard the player running, charging"));
+	}
+	ChargeLeft = 2.2f;
+}
+
+bool ANLRunner::CanCatch() const
+{
+	// Dibinde duran, ses çıkarmayan oyuncuyu bulamaz
+	return HeardAge < 0.5f || (ChargeLeft > 0.f && HeardAge < 2.2f);
+}
+
+void ANLRunner::MoveTo(const FVector& Location, float Acceptance)
+{
+	// Sesin geldiği yer yürünür olmayabilir (sandalye, kapı kanadı): en yakın yürünür noktaya gider
+	FVector Goal = Location;
+	FNavLocation Near;
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (Nav && Nav->ProjectPointToNavigation(Location, Near, FVector(250.f, 250.f, 300.f))) Goal = Near.Location;
+	if (AAIController* AI = Cast<AAIController>(GetController())) AI->MoveToLocation(Goal, Acceptance, false, true, true, true);
+}
+
+bool ANLRunner::PickSearchPoint(const ANLPlayerCharacter* Target)
+{
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (!Nav) return false;
+	const FVector Center = bHouseVisit ? FMath::Lerp(HouseLocation, HeardAt, 0.5f) : HeardAt;
+	for (int32 i = 0; i < 16; ++i)
+	{
+		FNavLocation P;
+		if (!Nav->GetRandomReachablePointInRadius(Center, SearchRadius, P)) continue;
+		if (FVector::Dist2D(P.Location, GetActorLocation()) < 200.f) continue;
+		// Duran oyuncunun içinden geçmez, yanından geçer
+		if (FMath::PointDistToSegment(Target->GetActorLocation(), GetActorLocation(), P.Location + FVector(0.f, 0.f, 90.f)) < 110.f) continue;
+		SearchPoint = P.Location;
+		return true;
+	}
+	return false;
+}
+
+void ANLRunner::TickHunt(ANLPlayerCharacter* Target, float DeltaSeconds)
+{
+	const FVector Here = GetActorLocation(), There = Target->GetActorLocation();
+	const float Dist = FVector::Dist(Here, There);
+	HeardAge += DeltaSeconds;
+	LostTime += DeltaSeconds;
+	ChargeLeft = FMath::Max(0.f, ChargeLeft - DeltaSeconds);
+	ScreamCooldown -= DeltaSeconds;
+
+	// Oyuncunun çıkardığı ses
+	const bool bMoving = Target->GetMode() == ENLPlayerMode::Walking && Target->GetVelocity().SizeSquared2D() > FMath::Square(40.f);
+	const bool bSprint = bMoving && Target->IsSprinting();
+	const float Loud = (bSprint ? HearSprint : bMoving ? HearWalk : Target->IsStaminaDepleted() ? HearPanting : 0.f) * HearingScale;
+	const bool bHears = Dist < Loud;
+	if (bHears) Hear(There, bSprint);
+
+	GetCharacterMovement()->MaxWalkSpeed *= ChargeLeft > 0.f ? ChargeSpeedScale : 1.f;
+	ChaseAudio->SetVolumeMultiplier(ChargeLeft > 0.f ? 1.f : bHears ? 0.7f : 0.4f);
+	// Duymadığı oyuncuya takılıp kalmasın
+	GetCapsuleComponent()->IgnoreActorWhenMoving(Target, !CanCatch());
+
+	RepathTimer -= DeltaSeconds;
+	switch (Hunt)
+	{
+	case EHunt::Go:
+	{
+		// Oyuncu sustuysa tam üstüne basmaz: biraz ötesinde durup dinler
+		const float Stop = bHears ? 10.f : FVector::Dist2D(HeardAt, There) < 120.f ? SniffDistance : 60.f;
+		if (!bHears && (FVector::Dist2D(Here, HeardAt) < Stop + 35.f || LostTime > SearchTime + 20.f))
+		{
+			Hunt = EHunt::Listen;
+			ListenLeft = ListenTime;
+			if (AAIController* AI = Cast<AAIController>(GetController())) AI->StopMovement();
+			UE_LOG(LogNLRunner, Log, TEXT("Runner lost the sound, listening (player %.0f cm away)"), Dist);
+			LostTime = 0.f;
+			break;
+		}
+		if (RepathTimer > 0.f) break;
+		RepathTimer = RepathInterval;
+		// Yakındaysa ve arada engel yoksa dosdoğru üstüne koşar: kapı eşiğindeki NavMesh boşluğunda ileri geri takılmasın
+		bool bStraight = bHears && FVector::Dist2D(Here, There) < 350.f && FMath::Abs(Here.Z - There.Z) < 80.f;
+		if (bStraight)
+		{
+			FHitResult Block;
+			FCollisionQueryParams Query(SCENE_QUERY_STAT(NLRunnerStraight), false, this);
+			Query.AddIgnoredActor(Target);
+			const UCapsuleComponent* Cap = GetCapsuleComponent();
+			bStraight = !GetWorld()->SweepSingleByChannel(Block, Here, FVector(There.X, There.Y, Here.Z), FQuat::Identity, ECC_Pawn,
+				FCollisionShape::MakeCapsule(Cap->GetScaledCapsuleRadius() * 0.8f, Cap->GetScaledCapsuleHalfHeight() * 0.7f), Query);
+		}
+		if (bHears)
+		{
+			if (AAIController* AI = Cast<AAIController>(GetController())) AI->MoveToActor(Target, 10.f, false, !bStraight);
+		}
+		else MoveTo(HeardAt, Stop);
+		if (FMath::FloorToInt(LostTime) % 5 == 0 && FMath::Frac(LostTime) < RepathInterval) UE_LOG(LogNLRunner, Log, TEXT("Runner walks to the sound: %.0f cm left, speed %.0f, player %.0f cm away"), FVector::Dist2D(Here, HeardAt), GetVelocity().Size2D(), Dist);
+		break;
+	}
+	case EHunt::Listen:
+		ListenLeft -= DeltaSeconds;
+		if (ListenLeft > 0.f) break;
+		if (LostTime > SearchTime || !PickSearchPoint(Target)) { BeginLeave(); break; }
+		Hunt = EHunt::Search;
+		LegTime = 0.f;
+		MoveTo(SearchPoint, 40.f);
+		break;
+	case EHunt::Search:
+		LegTime += DeltaSeconds;
+		if (FVector::Dist2D(Here, SearchPoint) < 90.f || LegTime > 7.f)
+		{
+			Hunt = EHunt::Listen;
+			ListenLeft = ListenTime * FMath::FRandRange(0.5f, 1.f);
+			if (AAIController* AI = Cast<AAIController>(GetController())) AI->StopMovement();
+		}
+		break;
+	}
+}
+
+void ANLRunner::BeginLeave()
+{
+	if (!bChasing) return;
+	UE_LOG(LogNLRunner, Log, TEXT("Runner gives up and walks away"));
+	UGameplayStatics::PlaySoundAtLocation(this, RetreatSound, GetActorLocation());
+	const ANLPlayerCharacter* Target = ChaseTarget.Get();
+	bChasing = false;
+	bLeaving = true;
+	LeaveTimer = 0.f;
+	ChaseAudio->SetVolumeMultiplier(0.3f);
+	GetCharacterMovement()->MaxWalkSpeed = ChaseSpeed;
+	MoveTo(FindSpawnPoint(Target, 1200.f, 2600.f).GetLocation(), 60.f);
+}
+
+void ANLRunner::TickLeave(float DeltaSeconds)
+{
+	LeaveTimer += DeltaSeconds;
+	if (Clips)
+	{
+		FNLBodyPoseInput& In = BodyRig->GetPoseInput();
+		In.HeavyPhase = Clips->GetPhase();
+		In.MouthOpen = 0.f;
+	}
+	const APawn* P = UGameplayStatics::GetPlayerPawn(this, 0);
+	bool bSeen = false;
+	if (P)
+	{
+		FHitResult Hit;
+		FCollisionQueryParams Q(SCENE_QUERY_STAT(NLRunnerLeave), false, this);
+		Q.AddIgnoredActor(P);
+		const FVector Eye = P->GetPawnViewLocation();
+		bSeen = FVector::DotProduct((GetActorLocation() - Eye).GetSafeNormal(), P->GetControlRotation().Vector()) > 0.4f
+			&& !GetWorld()->LineTraceSingleByChannel(Hit, Eye, GetActorLocation() + FVector(0.f, 0.f, 50.f), ECC_Visibility, Q);
+	}
+	const bool bFar = !P || FVector::Dist2D(P->GetActorLocation(), GetActorLocation()) > 700.f;
+	if ((LeaveTimer > 3.f && !bSeen && bFar) || LeaveTimer > 25.f) StopChase();
+}
+
+void ANLRunner::PrepareHouseVisit(ANLPlayerCharacter* Target, const FVector& House)
+{
+	if (IsChasing() || !Target) return;
+	if (bLeaving) StopChase();
+	const FTransform From = FindSpawnPoint(Target, 1400.f, 3000.f);
+	UE_LOG(LogNLRunner, Log, TEXT("Runner comes to the house from %s"), *From.GetLocation().ToCompactString());
+	StartChase(Target, From);
+	bHouseVisit = true;
+	// Masanın kendisi yürünemez: yanındaki en yakın yürünür nokta
+	HouseLocation = House;
+	FNavLocation Near;
+	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
+	if (Nav && Nav->ProjectPointToNavigation(House, Near, FVector(300.f, 300.f, 250.f))) HouseLocation = Near.Location;
+	HeardAt = HouseLocation;
+	ChaseTimer = FMath::Max(ChaseDuration, 60.f);
+	if (UNLDreadSubsystem* Dread = UNLDreadSubsystem::Get(this)) Dread->Herald(From.GetLocation(), 2.5f, LoadObject<USoundBase>(nullptr, TEXT("/Game/Audio/NL/dist_footsteps.dist_footsteps")), 1.3f);
 }
 
 void ANLRunner::PrepareChase(ANLPlayerCharacter* Target)
 {
 	if (bChasing || bPendingChase || !Target) return;
+	if (bLeaving) StopChase();
 
 	ChaseTarget = Target;
 	bPendingChase = true;
@@ -226,6 +406,7 @@ void ANLRunner::PrepareChase(ANLPlayerCharacter* Target)
 void ANLRunner::PrepareAmbush(ANLPlayerCharacter* Target, float Delay, float MinDistance, float MaxDistance)
 {
 	if (bChasing || bPendingChase || bDoorAssault || !Target) return;
+	if (bLeaving) StopChase();
 
 	ChaseTarget = Target;
 	bPendingChase = true;
@@ -249,7 +430,10 @@ FTransform ANLRunner::FindSpawnPoint(const ANLPlayerCharacter* Target, float Min
 	UNavigationSystemV1* Nav = FNavigationSystem::GetCurrent<UNavigationSystemV1>(GetWorld());
 	if (!Nav || !Target) return Best;
 
-	const FVector From = Target->GetActorLocation();
+	// Oturan oyuncu yürünür yerde değildir: en yakın yürünür nokta
+	FVector From = Target->GetActorLocation();
+	FNavLocation Start;
+	if (Nav->ProjectPointToNavigation(From, Start, FVector(300.f, 300.f, 250.f))) From = Start.Location;
 	const FVector Eye = From + FVector(0.f, 0.f, 60.f);
 	const float HalfHeight = GetCapsuleComponent()->GetScaledCapsuleHalfHeight();
 	float BestScore = -1.f;
@@ -283,6 +467,12 @@ void ANLRunner::StartChase(ANLPlayerCharacter* Target, const FTransform& From)
 	bChasing = true;
 	ChaseTimer = ChaseDuration;
 	RepathTimer = 0.f;
+	// Oyuncunun yerini bir kez bilir (çığlığı attıran ses); sonrası kulağına kalmış
+	bLeaving = bHouseVisit = false;
+	Hunt = EHunt::Go;
+	HeardAt = Target->GetActorLocation();
+	HeardAge = 10.f;
+	ChargeLeft = LostTime = ScreamCooldown = 0.f;
 
 	SetActorTransform(From, false, nullptr, ETeleportType::TeleportPhysics);
 	SetDormant(false);
@@ -311,6 +501,7 @@ void ANLRunner::StopChase()
 {
 	if (bChasing) UE_LOG(LogNLRunner, Log, TEXT("Runner chase ended"));
 	bChasing = false;
+	bPendingChase = bLeaving = bHouseVisit = bDoorAssault = false;
 	ChaseTarget.Reset();
 	if (AAIController* AI = Cast<AAIController>(GetController()))
 	{
@@ -349,7 +540,7 @@ void ANLRunner::SetDormant(bool bDormant)
 void ANLRunner::OnKillSphereOverlap(UPrimitiveComponent* OverlappedComp, AActor* OtherActor, UPrimitiveComponent* OtherComp,
 	int32 OtherBodyIndex, bool bFromSweep, const FHitResult& SweepResult)
 {
-	if (bChasing && OtherActor && OtherActor == ChaseTarget.Get())
+	if (bChasing && OtherActor && OtherActor == ChaseTarget.Get() && CanCatch())
 	{
 		KillTarget();
 	}

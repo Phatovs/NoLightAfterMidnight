@@ -106,9 +106,9 @@ void ANLGameMode::BeginPlay()
 		}
 	}
 
-	if (WantsSingleNight())
+	if (WantsScriptedNights())
 	{
-		TotalDays = 1;
+		TotalDays = FMath::Max(1, GetDefault<UNLNightSettings>()->Nights.Num());
 		DayLengthSeconds = GetDefault<UNLNightSettings>()->NightLength;
 		NightScript = GetWorld()->SpawnActor<ANLNightScript>(ANLNightScript::StaticClass(), FTransform::Identity);
 	}
@@ -117,10 +117,10 @@ void ANLGameMode::BeginPlay()
 	GetWorldTimerManager().SetTimerForNextTick([this]() { BeginIntroOrDay(); });
 }
 
-bool ANLGameMode::WantsSingleNight() const
+bool ANLGameMode::WantsScriptedNights() const
 {
 	const TCHAR* Cmd = FCommandLine::Get();
-	if (!GetDefault<UNLNightSettings>()->bSingleNight || FParse::Param(Cmd, TEXT("NLSevenNights"))) return false;
+	if (!GetDefault<UNLNightSettings>()->bScriptedNights || FParse::Param(Cmd, TEXT("NLSevenNights"))) return false;
 	// Test komutları (-ExecCmds) kendi olaylarını çağırır, sıra araya girmesin (-NLScript ile zorla)
 	if (FCString::Stristr(Cmd, TEXT("ExecCmds=")) && !FParse::Param(Cmd, TEXT("NLScript"))) return false;
 	// Mekanik vitrini ve masasız deneme level'leri hariç
@@ -157,7 +157,7 @@ void ANLGameMode::Tick(float DeltaSeconds)
 
 	if (!IsDayActive()) return;
 
-	if (NightScript && CurrentDay == 1)
+	if (NightScript)
 	{
 		// Süreyi olayların sırası belirler; saat ona uyar
 		DayTimeRemaining = DayLengthSeconds * (1.f - NightScript->GetClock());
@@ -180,7 +180,7 @@ void ANLGameMode::StartDay(int32 Day)
 	bDayActive = true;
 	UGameplayStatics::PlaySound2D(this, DayStartSound);
 	UE_LOG(LogTemp, Log, TEXT("NLGame: DAY %d started (%.0f s long)"), CurrentDay, DayLengthSeconds);
-	if (NightScript) NightScript->Begin();
+	if (NightScript) NightScript->Begin(CurrentDay);
 	OnDayStarted.Broadcast(CurrentDay);
 	// Kayıt: her gece başında (otomatik testler kaydı ezmesin)
 	// Mekanik vitrini (tabelalı level) de kaydı ezmesin
@@ -315,8 +315,8 @@ void ANLGameMode::NLDebugDayLength(float Seconds)
 void ANLGameMode::NLDebugEndDayIn(float Seconds)
 {
 	if (!bDayActive) return;
-	// Elle bitirme (F9): sıra bırakılır, düz saat işler
-	if (NightScript) { NightScript->Destroy(); NightScript = nullptr; }
+	// Sıralı gecelerde süreyi NLNightScript tutar
+	if (NightScript) { NightScript->DebugEndIn(Seconds); return; }
 	DayTimeRemaining = FMath::Clamp(Seconds, 0.f, DayTimeRemaining);
 	UE_LOG(LogTemp, Log, TEXT("NLDebugEndDayIn: day ends in %.1f s"), DayTimeRemaining);
 }

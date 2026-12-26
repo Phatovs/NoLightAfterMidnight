@@ -347,6 +347,7 @@ Fps sınırı olmadan ölçmek için: `-ExecCmds="t.MaxFPS 0,r.VSync 0,NLDebugPe
 - Hareketli küçük objeler (yağmur, el feneri, taşınan bidon, fener camı/hüzmeleri, toz, yol fenerleri) uzaklık alanı, Lumen ve ray tracing sahnesine girmez (`bAffectDistanceFieldLighting`, `bAffectDynamicIndirectLighting`, `bVisibleInRayTracing`). Yeni hareketli obje eklerken aynısını yap.
 - `DefaultEngine.ini` [SystemSettings]: `r.TranslucencyLightingVolumeDim=48`, `r.Lumen.ScreenProbeGather.TracingOctahedronResolution=6`.
 - Lumen yazılım izleme (`r.Lumen.HardwareRayTracing 0`) denendi, bu sahnede daha yavaş; donanımsal kalıyor.
+- LOD (27 Aralık): oyundaki 5 karakterin `_Agiz` modeline 4 kademe, hareketli 10 modele (`SM_NL_Trawler`, `LH_Tower`, `LH_Gallery`, `LH_LanternRoom`, `LH_House`, `FuseCabinet`, `TrawlerWheel`, `GuidePost`, `GuideLantern`, `JerryCan`) 4 kademe eklendi. Duran modeller Nanite, bitkilerin görüş mesafesi level'de ayarlı. Yeni hareketli modele ya Nanite ya LOD ver.
 
 ## Sigorta kutusu modeli
 
@@ -547,29 +548,31 @@ Editör kapalıyken `-ExecutePythonScript` ile çalışır, önce `MainLevel_Yed
 - **Sabotajcı:** jeneratöre 12 m kala bir noktada takılabiliyordu. Artık 2,5 saniye ilerlemezse yolu yeniden arar, yine olmazsa yol üstünde bir adım öne geçer (log: `not moving`).
 - Karakterlerin ince dokuları önden yüklenir (`bForceMipStreaming`), ekran kartı belleği doluysa yüz yine ilk anda bulanık çıkabilir.
 
-## Tek gecelik oynanış (yaklaşık 8 dakika)
+## Üç gecelik oynanış (gece başına yaklaşık 8 dakika)
 
-NEW GAME artık yalnız 1. geceyi oynatır; sabah olunca "YOU SURVIVED THE NIGHT" yazar ve ana menüye döner. Yeni mekanik yok: var olan olaylar sıraya kondu (`NLNightScript.h/.cpp`). Level'de hiçbir aktör gerekmez.
+NEW GAME 1. geceden başlar, sabah olunca sıradaki gece gelir, 3. gecenin sonunda oyun biter ve ana menüye döner. CONTINUE kalınan geceden sürer. Olayların sırası `NLNightScript.h/.cpp` içinde; level'de hiçbir aktör gerekmez.
 
-**Ayar yeri: Edit > Project Settings > Game > NL Single Night** (kod derlemeden değişir, `Config/DefaultGame.ini`'ye yazılır)
+**Ayar yeri: Edit > Project Settings > Game > NL Nights** (kod derlemeden değişir, `Config/DefaultGame.ini`'ye yazılır). `Nights` listesinde her gece bir satırdır, yeni gece eklemek için listeye satır eklenir. `Scripted Nights` kapatılırsa eski 7 gecelik oyun geri gelir.
 
-| Ayar | Varsayılan | Ne yapar |
-|---|---|---|
-| Single Night | açık | Kapatınca eski 7 gecelik oyun geri gelir |
-| Night Length | 480 sn | Gecenin süresi |
-| Hints | açık | Kısa ipuçları (sol üst, kamerada üst orta) |
-| First Sign Time | 70 | Kamerada zararsız ilk görüntü (oyuncu erken oturduysa 28 sn sonra) |
-| Drowned Time | 95 | Boğulmuş, 2-3 kez |
-| Power Out Time | 175 | Sigorta kutusu bozulur (Sabotajcı ~15 sn önce yola çıkar), tamirden sonra Koşucu |
-| Child Time | 285 | Ağlayan çocuk, 2 ayıcık |
-| Generator Latest Time | 340 | Çocuk bundan önce biterse araya jeneratör arızası girer (0 = girmez) |
-| Child Latest Time | 470 | Oyuncu buna kadar eve dönmediyse çocuk atlanır |
-| Finale Time / Finale Min Length | 400 / 60 | Final çocuktan (ya da jeneratörden) hemen sonra başlar, sabaha kadar sürer, en az 60 sn. Finale Time saatin yürüyüşünü ayarlar |
-| Difficulty | | Boğulmuş'a tepki süresi 14 sn ve 3 kaçırma, Koşucu uyarısı 8 sn ve en çok 75 sn kovalama, kapıda 1 kaçırma affı, ayıcık başına 60 sn, Lurker 2 isabet ve 35 sn |
+| | 1. gece | 2. gece | 3. gece |
+|---|---|---|---|
+| Kameralara saldıran (Lurker) | var | yalnız finalde | var |
+| Çocuk ve anne | yok | var, 2 ayıcık | var, 3 ayıcık |
+| Boğulmuş her kamerada kalır | 14 sn | 11,5 sn | 10 sn |
+| Boğulmuş kaç kamera ilerler / pencerede süre | 3 / 16 sn | 3 / 13 sn | 2 / 11 sn |
+| Koşucu uyarısı / hızı / kulağı | 8 sn / 1 / 1 | 6 sn / 1,12 / 1,15 | 4,5 sn / 1,25 / 1,3 |
+| Evden çıkmadan durma sınırı (sonra Koşucu eve gelir) | 150 sn | 115 sn | 85 sn |
+| Hat yükü / çökünce karanlık | 1 / 7 sn | 1,2 / 9 sn | 1,45 / 11 sn |
+| İki tehdit birden (finalin bu oranından sonra) | 0,55 | 0,3 | baştan |
 
-- Zamanlar "en erken" anlamındadır: önceki olay çözülmeden sonraki başlamaz. Oyuncu gecikirse duvardaki saat yavaşlar, gece biraz uzar.
+- **Aşamalı geliş:** önce tehdidin gerçek yerinden uzak bir ses gelir ve evin ışıkları titrer (`NLDread`), sonra kamerada görünür, en son pencereye dayanır. Boğulmuş ışık tutulmazsa kamera kamera yaklaşır; izlenirken yavaşlar. Pencereye gelince camı vurur, perdenin yanındaki dış lamba düğmesi onu kovar. Süre dolarsa içeri girer. Oyuncu dışarıdaysa son kamerada bekler.
+- **Kör Koşucu:** sesle avlanır. Koşmak uzaktan, yürümek yakından duyulur; durunca sesin geldiği yere gider, dinler, arar ve vazgeçer. Kapı çarpması, kamera ışığı ve evde klavye de ses çıkarır. Saklanma kapısını tutma mekaniği aynıdır. Evde uzun süre durulursa eve gelir; evden çıkmak sayacı sıfırlar.
+- **Ortak elektrik:** kamera ışığı ve dış lamba aynı hattı yükler. Kamera ekranının sol altında `LOAD %` yazar, %100'de elektrik birkaç saniye kesilir. El feneri düşman yaklaşınca titrer ama hâlâ kovar.
+- **İpuçları** yalnız ilk seferinde çıkar; oyuncu uzun süre takılırsa bir kez daha görünür.
+- Zamanlar "en erken" anlamındadır: önceki olay çözülmeden sonraki başlamaz. Oyuncu gecikirse saat yavaşlar.
 - Ölünce aynı gece rıhtımdan, açılış sahnesi olmadan yeniden başlar.
+- Boğulmuş'un penceredeki yeri: `NLDrownedDirector` > NL|Siege > Window Distance ve Window Side.
 - Showcase etkilenmez. `-ExecCmds` ile çalışan testlerde sıra kapalıdır (`-NLScript` ile açılır), `-NLSevenNights` 7 geceyi zorlar.
-- Kendi kendine oynayan deneme: `Lvl_MainMenu -game -NLNightTest=good` (`slow`, `drowned`, `runner`, `mother`, `lurker`; `-NLShots` görüntü alır, `-NLStartBeat=3 -NLStartTime=170` ortadan başlar).
+- Kendi kendine oynayan deneme: `Lvl_MainMenu -game -NLNightTest=good`. Türler: `slow`, `drowned`, `runner`, `mother`, `lurker`, `still`, `visit`, `window`, `spam`. `-NLNight=2` o geceden, `-NLStartBeat=3 -NLStartTime=170` gecenin ortasından başlar. `-NLShots -NLShotGap=1` görüntü alır. Ekran kartı kullanmadan hızlı deneme: `-nullrhi -UseFixedTimeStep -FPS=30`. Kaydı bozmamak için `-UserDir=<geçici klasör>` ekle.
 
-Önceki hale dönmek: `Saved/NLMainLevel/Yedek_20261224_tur9` (kod, level, bu dosya, kayıt); `NLNightScript.*` ve `NLNightTest.cpp` silinir.
+24 Aralık öncesine dönmek: `Saved/NLMainLevel/Yedek_20261224_tur9` (kod, level, bu dosya, kayıt); `NLNightScript.*` ve `NLNightTest.cpp` silinir.

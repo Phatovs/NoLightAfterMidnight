@@ -19,7 +19,9 @@ class ANLHideDoor;
 /**
  * Sahneye yerleştirin; konumu "geldiği yer" olarak kaydedilir ve gizli bekler.
  * Jeneratör tamirinde hata yapılınca GameMode onu çağırır -> NavMesh üzerinde oyuncuyu kovalar.
- * KillSphere oyuncuya değerse ölüm. Kovalama ancak oyuncu bir odaya girip kapıyı kapatınca biter (ANLHideDoor).
+ * KÖRDÜR, sesle avlanır: koşan oyuncuyu uzaktan duyar ve üstüne atılır, yürüyeni yakından duyar, duranı duymaz.
+ * Sesi kaybedince son duyduğu yere gider, dinler, çevreyi arar; bulamazsa çeker gider.
+ * Oyuncu bir odaya girip kapıyı kapatırsa kapıyı zorlar (ANLHideDoor).
  * Seviyede bir NavMeshBoundsVolume olmalı!
  */
 UCLASS()
@@ -35,11 +37,21 @@ public:
 	void PrepareChase(ANLPlayerCharacter* Target);
 	// Pusu (rastgele olay): uzakta belirir, çığlık atar (oyuncunun her yerden duyacağı şekilde), Delay saniye sonra kovalamaya başlar
 	void PrepareAmbush(ANLPlayerCharacter* Target, float Delay, float MinDistance, float MaxDistance);
+	// Eve gelir: uzaktan, bağırmadan yürür, evi arar, ses duymazsa gider
+	void PrepareHouseVisit(ANLPlayerCharacter* Target, const FVector& House);
+	// Bir ses çıktı: Radius (cm) içindeki Koşucu duyar. bLure: oyuncunun yeri değil (kamera ışığı), oraya gider ama saldırmaz.
+	static void MakeNoise(const UObject* Context, const FVector& Location, float Radius, bool bLure = false);
+	// Gecenin zorluğu: duyma mesafelerinin çarpanı ve sesi kaybedince ne kadar aradığı (sn)
+	void SetHearing(float Scale, float Search) { HearingScale = Scale; SearchTime = Search; }
+	bool IsVisitingHouse() const { return bHouseVisit && IsChasing(); }
 	// Hemen kovala (From: başlangıç noktası)
 	void StartChase(ANLPlayerCharacter* Target, const FTransform& From);
+	// Anında kaybolur (kovalama, gidiş ve bekleme dahil her şeyi keser)
 	void StopChase();
 	// 0 = süresiz
 	void SetChaseDuration(float Seconds) { ChaseDuration = Seconds; }
+	// Gecenin zorluğu: ChaseSpeed'in çarpanı
+	void SetSpeedScale(float Scale) { if (BaseChaseSpeed <= 0.f) BaseChaseSpeed = ChaseSpeed; ChaseSpeed = BaseChaseSpeed * Scale; }
 
 	// Saklanma kapısı: oyuncu odaya kapandı -> kapının dışına geç ve zorla
 	void BeginDoorAssault(ANLHideDoor* Door);
@@ -77,6 +89,19 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Runner") float RepathInterval = 0.25f;
 	UPROPERTY(EditAnywhere, Category = "NL|Runner") float KillRadius = 80.f;
 
+	// --- Duyma (cm) ---
+	UPROPERTY(EditAnywhere, Category = "NL|Hearing") float HearSprint = 1900.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Hearing") float HearWalk = 650.f;
+	// Nefesi tükenmiş oyuncu dururken de duyulur
+	UPROPERTY(EditAnywhere, Category = "NL|Hearing") float HearPanting = 380.f;
+	// Koşan oyuncuyu duyunca hızı bu kadar katına çıkar (oyuncunun koşusundan yavaş, yürüyüşünden hızlı)
+	UPROPERTY(EditAnywhere, Category = "NL|Hearing") float ChargeSpeedScale = 1.85f;
+	// Duran oyuncunun bu kadar yakınında durup dinler (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Hearing") float SniffDistance = 150.f;
+	// Son duyduğu yere varınca / her durakta dinleme süresi (sn)
+	UPROPERTY(EditAnywhere, Category = "NL|Hearing") float ListenTime = 2.6f;
+	UPROPERTY(EditAnywhere, Category = "NL|Hearing") float SearchRadius = 650.f;
+
 	// Yürüme / koşma: Content/Animasyonlar/Oyun (AnimBP yapay zekâ yürütürken koşuyu başlatmıyordu, ayakta kayıyordu)
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") FNLLocomotionSet Locomotion;
 	UPROPERTY(Transient) TObjectPtr<UNLClipAnimInstance> Clips;
@@ -103,6 +128,32 @@ private:
 	FTransform PendingSpawn;
 	FTransform FindSpawnPoint(const ANLPlayerCharacter* Target) const;
 	FTransform FindSpawnPoint(const ANLPlayerCharacter* Target, float MinDistance, float MaxDistance) const;
+	float BaseChaseSpeed = 0.f;
+	// Av: son duyulan ses, ne kadar önce, saldırıya geçti mi
+	enum class EHunt : uint8 { Go, Listen, Search };
+	EHunt Hunt = EHunt::Go;
+	FVector HeardAt = FVector::ZeroVector;
+	FVector SearchPoint = FVector::ZeroVector;
+	float HeardAge = 0.f;
+	float ChargeLeft = 0.f;
+	float LostTime = 0.f;
+	float ListenLeft = 0.f;
+	float LegTime = 0.f;
+	float ScreamCooldown = 0.f;
+	float HearingScale = 1.f;
+	float SearchTime = 14.f;
+	bool bHouseVisit = false;
+	FVector HouseLocation = FVector::ZeroVector;
+	bool bLeaving = false;
+	float LeaveTimer = 0.f;
+	void Hear(const FVector& Location, bool bCharge);
+	void TickHunt(ANLPlayerCharacter* Target, float DeltaSeconds);
+	bool CanCatch() const;
+	bool PickSearchPoint(const ANLPlayerCharacter* Target);
+	void MoveTo(const FVector& Location, float Acceptance);
+	// Aramayı bırakır: yürüyerek uzaklaşır, görünmediği yerde kaybolur
+	void BeginLeave();
+	void TickLeave(float DeltaSeconds);
 	float PendingDelay = 0.f;   // pusu: çığlıktan sonra koşmaya başlamadan önceki bekleme
 	float ChaseTimer = 0.f;
 	float RepathTimer = 0.f;

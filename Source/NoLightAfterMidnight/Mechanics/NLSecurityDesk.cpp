@@ -1,4 +1,5 @@
 #include "NLSecurityDesk.h"
+#include "NLRunner.h"
 #include "NLDefaults.h"
 #include "NLSecurityCamera.h"
 #include "NLPowerConsumerComponent.h"
@@ -235,6 +236,8 @@ void ANLSecurityDesk::SwitchToCamera(int32 Index)
 
 	ActiveIndex = Index;
 	UGameplayStatics::PlaySound2D(this, CameraSwitchSound);
+	// Koşucu odadaysa klavye sesini duyar
+	if (bPlayerSeated) ANLRunner::MakeNoise(this, SeatPoint->GetComponentLocation(), 330.f);
 	RefreshFeed();
 	OnActiveCameraChanged.Broadcast(ActiveIndex);
 }

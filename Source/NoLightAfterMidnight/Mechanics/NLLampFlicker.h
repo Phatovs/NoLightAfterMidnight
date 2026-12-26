@@ -34,7 +34,10 @@ private:
 		TWeakObjectPtr<ULightComponent> Light;
 		float Base = 0.f;
 		float Last = 1.f;
+		bool bStutter = true;
 		FNLLightStutter Stutter;
 	};
 	TArray<FLamp> Lamps;
+	// Evin bütün lambaları: elektrik kesilince söner, yaratık yaklaşınca titrer (NLDread)
+	void AddLamp(ULightComponent* L, bool bStutter);
 };

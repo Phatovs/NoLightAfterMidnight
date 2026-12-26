@@ -45,7 +45,7 @@ public:
 	// Test için: jeneratör bu kadar sn sonra bozulsun
 	void SetBreakdownTimer(float Seconds) { BreakdownTimer = Seconds; }
 	// Tek gecelik oynanış (NLNightScript): kendiliğinden bozulmaz; yakıt gece boyunca yeter
-	void SetScripted() { bRandomBreakdowns = false; FuelDrainPerSecond = FMath::Min(FuelDrainPerSecond, 0.06f); }
+	void SetScripted() { bRandomBreakdowns = false; FuelDrainPerSecond = FMath::Min(FuelDrainPerSecond, 0.06f); Fuel = FMath::Max(Fuel, FMath::Min(StartFuel, MaxFuel)); }
 	void ScriptBreakdown();
 
 	// Jeneratörü hemen arızalandırır (zamanlayıcı da bunu çağırır)

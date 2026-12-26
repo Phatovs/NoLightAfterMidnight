@@ -22,7 +22,7 @@ void UNLPowerSubsystem::RefreshPower()
 	const bool bGeneratorOk = Generator.IsValid() && Generator->IsProducingPower();
 	// Sahnede fuse yoksa jeneratör doğrudan besler
 	const bool bFuseOk = !FuseBox.IsValid() || FuseBox->IsPowerOk();
-	const bool bNewPower = bGeneratorOk && bFuseOk;
+	const bool bNewPower = bGeneratorOk && bFuseOk && !IsBrownout();
 
 	if (bNewPower != bHasPower)
 	{
@@ -58,6 +58,41 @@ void UNLPowerSubsystem::PlayFarEvent(USoundBase* Sound, const FVector& Location,
 	UGameplayStatics::PlaySoundAtLocation(GetWorld(), Sound, Location, FRotator::ZeroRotator, Volume, 1.f, 0.f, FarAttenuation);
 	const APawn* P = UGameplayStatics::GetPlayerPawn(GetWorld(), 0);
 	UE_LOG(LogTemp, Log, TEXT("NLPower: sound cue %s, %.0f m from the player"), *Sound->GetName(), P ? FVector::Dist(P->GetActorLocation(), Location) / 100.f : -1.f);
+}
+
+void UNLPowerSubsystem::ResetLoad(float InScale, float InBrownoutTime)
+{
+	bLoadActive = InScale > 0.f;
+	LoadScale = InScale;
+	BrownoutTime = InBrownoutTime;
+	Load = BrownoutLeft = 0.f;
+	RefreshPower();
+}
+
+void UNLPowerSubsystem::AddLoad(float Amount)
+{
+	if (!bLoadActive || IsBrownout()) return;
+	Load += Amount * LoadScale;
+	if (Load < 1.f) return;
+	Load = 1.f;
+	BrownoutLeft = BrownoutTime;
+	UE_LOG(LogTemp, Log, TEXT("NLPower: overload, brownout for %.0f s"), BrownoutTime);
+	RefreshPower();
+}
+
+void UNLPowerSubsystem::TickLoad(float DeltaSeconds, bool bCamerasInUse)
+{
+	if (!bLoadActive) return;
+	if (IsBrownout())
+	{
+		BrownoutLeft -= DeltaSeconds;
+		if (BrownoutLeft > 0.f) return;
+		BrownoutLeft = 0.f;
+		Load = 0.35f;
+		RefreshPower();
+		return;
+	}
+	Load = FMath::Max(0.f, Load - DeltaSeconds * (bCamerasInUse && HasPower() ? LoadRecoveryWatching : LoadRecovery));
 }
 
 void UNLPowerSubsystem::MarkFailureActive()

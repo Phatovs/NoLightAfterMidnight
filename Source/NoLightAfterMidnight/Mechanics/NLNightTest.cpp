@@ -2,8 +2,14 @@
 //   -NLNightTest=good      menü > NEW GAME > gece > bitiş > menü
 //   -NLNightTest=slow      aynısı, ağırdan alan ve oyalanan oyuncu
 //   -NLNightTest=drowned | runner | mother | lurker    o tehdide karşı bir şey yapmaz: ölür, aynı gece yeniden başlar, sonra çıkar
+//   -NLNightTest=still     Koşucu kovalarken kıpırdamadan durur (duyulmamalı)
+//   -NLNightTest=visit     Koşucu evdeyken klavyeyi kullanmaya devam eder (yakalanmalı)
+//   -NLNightTest=window    kamerada ışık tutmaz, pencereye dayanınca dış lambayı yakar
+//   -NLNightTest=spam      kamera ışığını durmadan yakar (hat çökmeli)
+//   -NLNight=2             o geceden başla
 //   UnrealEditor.exe <uproject> /Game/Levels/Lvl_MainMenu -game -NLNightTest=good [-NLShots]
 #include "NLNightScript.h"
+#include "NLDrowned.h"
 #include "NLDrownedDirector.h"
 #include "NLFuseBox.h"
 #include "NLFuseBoxWidget.h"
@@ -20,6 +26,7 @@
 #include "NLSecurityDesk.h"
 #include "NLSwingDoor.h"
 #include "NLTeddyBear.h"
+#include "NLWallSwitch.h"
 #include "NLFlashlightComponent.h"
 #include "Containers/Ticker.h"
 #include "Engine/Engine.h"
@@ -32,6 +39,7 @@
 namespace NLNightTest
 {
 	static FString Kind;
+	static int32 LastDay = 0;
 	static int32 Phase = 0;         // 0 menü, 1 gece, 2 ölümden sonra, 3 bitiş
 	static double Real0 = 0.0, LastShot = -100.0;
 	static ENLNightBeat LastBeat = ENLNightBeat::Done;
@@ -104,6 +112,11 @@ namespace NLNightTest
 
 	static void PlaySeated(UWorld* W, ANLPlayerCharacter* P, ANLSecurityDesk* Desk, float Now, bool bSlow)
 	{
+		// -NLWindowNow: oturur oturmaz Boğulmuş pencerede; -NLVisitNow: Koşucu eve gelir
+		static bool bNow = FParse::Param(FCommandLine::Get(), TEXT("NLWindowNow")), bVisit = FParse::Param(FCommandLine::Get(), TEXT("NLVisitNow"));
+		if (bNow) { bNow = false; if (ANLDrownedDirector* Dr = First<ANLDrownedDirector>(W)) Dr->ScriptSiege(0, 10.f, 30.f); NextAct = Now + 2.f; }
+		if (bVisit) { bVisit = false; if (ANLRunner* R = First<ANLRunner>(W)) R->PrepareHouseVisit(P, Desk->GetActorLocation()); }
+		if (Kind == TEXT("spam") && Now > NextAct) { const bool bOk = Desk->FlashActiveCamera(); Say(FString::Printf(TEXT("spam flash ok=%d"), bOk)); NextAct = Now + 2.2f; return; }
 		ANLDrownedDirector* D = First<ANLDrownedDirector>(W);
 		ANLLurker* Lu = First<ANLLurker>(W);
 		if (Lu && Lu->GetState() == ENLLurkerState::Present)
@@ -117,10 +130,17 @@ namespace NLNightTest
 			return;
 		}
 		if (Now < NextAct) return;
+		// Koşucu odadayken tuşlara dokunmaz
+		{
+			const ANLRunner* R = First<ANLRunner>(W);
+			if (R && !R->IsHidden() && Kind != TEXT("visit") && FVector::Dist(R->GetActorLocation(), P->GetActorLocation()) < 750.f) return;
+		}
+		// Pencereye dayandı: kalkıp dış lambayı yakar
+		if (D && D->IsAtWindow() && Kind != TEXT("drowned")) { P->StandUp(); NextAct = Now + 1.f; return; }
 		if (D && D->IsAtCamera() && D->GetState() != ENLDrownedState::Flinching && D->GetCurrentCamera() == Desk->GetActiveCamera())
 		{
 			const ANLNightScript* S = ANLNightScript::Get(W);
-			const bool bWait = Kind == TEXT("drowned") || (S && S->GetBeat() == ENLNightBeat::FirstSign);
+			const bool bWait = Kind == TEXT("drowned") || Kind == TEXT("window") || (S && S->GetBeat() == ENLNightBeat::FirstSign);
 			// Biraz bakar, sonra ışığı yakar
 			if (!bWait && D->GetState() == ENLDrownedState::Watching) { const bool bOk = Desk->FlashActiveCamera(); Say(FString::Printf(TEXT("flash cam %d ok=%d"), Desk->GetActiveIndex() + 1, bOk)); NextAct = Now + 2.f; }
 			else NextAct = Now + 0.6f;
@@ -212,12 +232,37 @@ namespace NLNightTest
 			return;
 		}
 		if (Mode != ENLPlayerMode::Walking || P->IsBusy() || P->IsInCinematic()) return;
+		// Pencerede: dış lambanın anahtarına yürür
+		if (const ANLDrownedDirector* Dr = First<ANLDrownedDirector>(W); Dr && Dr->IsAtWindow() && Kind != TEXT("drowned"))
+		{
+			// -NLWindowNow: düğmeye gitmeden önce 5 sn pencereye bakar (görüntü için)
+			static float LookUntil = FParse::Param(FCommandLine::Get(), TEXT("NLWindowNow")) ? Now + 5.f : 0.f;
+			if (Now < LookUntil) { if (const ANLDrowned* Who = First<ANLDrowned>(W)) Look(P, Who->GetActorLocation() + FVector(0.f, 0.f, 150.f)); return; }
+			if (ANLWallSwitch* Sw = First<ANLWallSwitch>(W))
+			{
+				const FVector At = Sw->GetActorLocation() + Sw->GetActorForwardVector() * 60.f;
+				if (Walk(P, FVector(At.X, At.Y, P->GetActorLocation().Z), 110.f) && Now > NextAct && Sw->CanInteract(P)) { Look(P, Sw->GetActorLocation()); Sw->Interact(P); Say(TEXT("presses the outside light")); NextAct = Now + 3.f; }
+				return;
+			}
+		}
 		if (Now < IdleUntil && !bChase && !bCry) return;
 		if (P->GetFlashlight() && !P->GetFlashlight()->IsOn() && P->GetFlashlight()->GetBatteryPercent() > 0.2f && (bTripped || bGen)) P->GetFlashlight()->Toggle();
 
-		if (bChase)
+		if (bChase && Kind == TEXT("runner"))
 		{
-			if (Kind == TEXT("runner") || !Door) return;
+			// Gürültücü oyuncu: Koşucu'ya doğru yürür
+			if (!Runner->IsHidden()) Walk(P, Runner->GetActorLocation(), 40.f);
+			return;
+		}
+		// Eve gelen Koşucu ya da duran oyuncu: yakındaysa kıpırdamaz
+		if (bChase && (Runner->IsVisitingHouse() || Kind == TEXT("still")))
+		{
+			if (!Runner->IsHidden() && FVector::Dist(Runner->GetActorLocation(), P->GetActorLocation()) < 900.f) return;
+			if (Kind == TEXT("still")) return;
+		}
+		else if (bChase)
+		{
+			if (!Door) return;
 			// Depoda: içeride dur, kapıyı kapat
 			const FVector Inside = Fuse ? FMath::Lerp(Door->GetActorLocation(), Fuse->GetActorLocation(), 0.45f) : Door->GetActorLocation();
 			if (Walk(P, FVector(Inside.X, Inside.Y, Door->GetActorLocation().Z + 90.f), 60.f) && Door->IsOpen() && Now > NextAct) { Look(P, Door->GetHandleGripLocation()); Door->Interact(P); Say(TEXT("shuts the shed door")); NextAct = Now + 3.f; }
@@ -270,6 +315,7 @@ namespace NLNightTest
 			if (Walk(P, FVector(B.GetCenter().X, B.Max.Y + 90.f, P->GetActorLocation().Z), 110.f) && Now > NextAct) { Look(P, B.GetCenter()); Gen->Interact(P); NextAct = Now + 1.f; }
 			return;
 		}
+		if (Desk && LastBeat == ENLNightBeat::Arrive && FParse::Param(FCommandLine::Get(), TEXT("NLSitNow"))) P->TeleportTo(Desk->GetSeatTransform().GetLocation() + FVector(0.f, 0.f, 40.f), P->GetActorRotation());
 		if (Desk && Walk(P, Desk->GetSeatTransform().GetLocation(), 130.f) && Now > NextAct) { Desk->Interact(P); Say(TEXT("sits down")); NextAct = Now + 2.f; }
 	}
 
@@ -287,11 +333,13 @@ namespace NLNightTest
 		const float T = W->GetTimeSeconds();
 		const double Real = FPlatformTime::Seconds() - Real0;
 		static const bool bShots = FParse::Param(FCommandLine::Get(), TEXT("NLShots"));
+		static double ShotGap = -1.0;
+		if (ShotGap < 0.0) { float G = 6.f; FParse::Value(FCommandLine::Get(), TEXT("NLShotGap="), G); ShotGap = G; }
 		auto Quit = [&](const TCHAR* Why) { Say(FString::Printf(TEXT("END: %s"), Why)); PC->ConsoleCommand(TEXT("quit")); return false; };
-		if (Real > 1100.0) return Quit(TEXT("TIMEOUT"));
+		if (Real > 2400.0) return Quit(TEXT("TIMEOUT"));
 
-		if (Phase == 0) { if (bMenu && T > 2.f) { Say(TEXT("menu, NEW GAME")); Sub->StartNewGame(W); Phase = 1; } return true; }
-		if (bShots && !bMenu && Real - LastShot > (GM && GM->IsGameWon() ? 2.0 : 6.0)) { LastShot = Real; PC->ConsoleCommand(TEXT("shot showui")); }
+		if (Phase == 0) { if (bMenu && T > 2.f) { int32 From = 1; FParse::Value(FCommandLine::Get(), TEXT("NLNight="), From); Say(FString::Printf(TEXT("menu, night %d"), From)); if (From > 1) { Sub->SaveProgress(From, Sub->GameLevel); Sub->ContinueGame(W); } else Sub->StartNewGame(W); Phase = 1; } return true; }
+		if (bShots && !bMenu && Real - LastShot > (GM && GM->IsGameWon() ? FMath::Min(2.0, ShotGap) : ShotGap)) { LastShot = Real; PC->ConsoleCommand(TEXT("shot showui")); }
 
 		if (GM && GM->IsGameOver() && !bDied) { bDied = true; Phase = 2; Say(FString::Printf(TEXT("DIED (%s) at %.1f s"), *Kind, GM->GetNightScript() ? GM->GetNightScript()->GetElapsed() : -1.f)); return true; }
 		if (Phase == 2)
@@ -307,6 +355,7 @@ namespace NLNightTest
 		}
 		if (GM && GM->IsGameWon()) { if (Phase != 3) { Phase = 3; Say(FString::Printf(TEXT("NIGHT WON at %.1f s, avg fps %.0f"), GM->GetNightScript() ? GM->GetNightScript()->GetElapsed() : -1.f, FrameTime > 0.f ? Frames / FrameTime : 0.f)); } return true; }
 		if (Phase == 3) { if (bMenu && T > 2.f) { Say(FString::Printf(TEXT("back in the menu, saved progress %d"), Sub->HasProgress())); return Quit(TEXT("full run OK")); } return true; }
+		if (GM && GM->GetCurrentDay() != LastDay) { LastDay = GM->GetCurrentDay(); LastBeat = ENLNightBeat::Done; Say(FString::Printf(TEXT("=== NIGHT %d of %d, saved night %d, player %s mode %d"), LastDay, GM->GetTotalDays(), Sub->GetSavedNight(), P ? *P->GetActorLocation().ToCompactString() : TEXT("-"), P ? int32(P->GetMode()) : -1)); }
 		if (P && GM && GM->IsDayActive() && GM->GetNightScript()) { Frames += 1.f; FrameTime += Delta; PlayNight(W, GM, P, GM->GetNightScript()); }
 		return true;
 	}

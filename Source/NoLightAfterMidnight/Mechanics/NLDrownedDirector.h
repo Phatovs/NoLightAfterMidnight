@@ -68,6 +68,17 @@ protected:
 	UPROPERTY(EditAnywhere, Category = "NL|Rules") bool bHoldDuringChaos = true;
 	UPROPERTY(EditAnywhere, Category = "NL|Timing") float CalmDelayAfterChaos = 12.f;
 
+	// Kuşatma: izlendiği kamerada süresi bu hızla akar (0 = hiç ilerlemez, 1 = fark etmez)
+	UPROPERTY(EditAnywhere, Category = "NL|Siege", meta = (ClampMin = "0", ClampMax = "1")) float WatchedPace = 0.35f;
+	// Bir kameradan öbürüne geçerken görünmediği süre (sn)
+	UPROPERTY(EditAnywhere, Category = "NL|Siege") FVector2D AdvanceDelay = FVector2D(3.f, 6.f);
+	// Büyük pencerenin dış lambasından bu kadar önde durur (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Siege") float WindowDistance = 210.f;
+	// Lambanın sağına kayma (cm): monitörün arkasında kalmasın, camın boş yarısında dursun
+	UPROPERTY(EditAnywhere, Category = "NL|Siege") float WindowSide = 75.f;
+	// Oyuncu masaya bu kadar yakınsa evde sayılır (cm)
+	UPROPERTY(EditAnywhere, Category = "NL|Siege") float HomeDistance = 1300.f;
+	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> WindowKnockSound;
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> LeaveMapSound;
 	UPROPERTY(EditAnywhere, Category = "NL|Audio") TObjectPtr<USoundBase> ReturnSound;
 	// Işık tutulmayınca atak gelmeden önce uyarı (kaçırma sayısı < limit iken)
@@ -90,6 +101,19 @@ private:
 	bool bFleePhase = false;
 	bool bScripted = false;
 	bool bHarmlessVisit = false;
+	// Kuşatma: sıradaki kameralar (uzaktan yakına), pencere süresi
+	TArray<int32> SiegeCams;
+	bool bSiege = false;
+	bool bAdvancing = false;     // bir sonraki durağa geçiyor (yürürken görünmez)
+	bool bAtWindow = false;
+	bool bIgnoreChaos = false;
+	float SiegeWindowTime = 12.f;
+	float KnockTimer = 0.f;
+	class ANLRepelLamp* FindWindowLamp() const;
+	bool IsPlayerHome() const;
+	void AdvanceSiege();
+	void AppearAtWindow();
+	void EndSiege() { bSiege = bAdvancing = bAtWindow = false; SiegeCams.Reset(); }
 	int32 RepelCount = 0;
 	float FlashlightLitTime = 0.f;
 	float CalmTimer = 0.f;
@@ -104,9 +128,17 @@ public:
 	// Bir kameraya geliyor ya da önünde duruyor (Lurker aynı anda belirmesin)
 	bool IsAtCamera() const { return State == ENLDrownedState::Arriving || State == ENLDrownedState::Watching || State == ENLDrownedState::Flinching; }
 	// --- Tek gecelik oynanış (NLNightScript): kendi zamanlayıcısı durur, yalnız çağrılınca gelir ---
-	void SetScripted(int32 Misses);
-	// CamIndex < 0: rastgele. bHarmless: bakar ve gider, kaçırma sayılmaz
+	void SetScripted();
+	// Zararsız ziyaret: bir kameraya bakar ve gider
 	void ScriptAppear(int32 CamIndex, float Reaction, bool bHarmless);
+	// Kuşatma: uzak kameradan eve doğru Stages kamera ilerler, sonra büyük pencereye dayanır, en son içeri girer.
+	// Oyuncu kamerada onu izlerken yavaşlar; ışık tutulursa kaçar. Oyuncu evde değilse son kamerada bekler.
+	void ScriptSiege(int32 Stages, float Reaction, float WindowTime);
+	// Koşucu kovalarken / elektrik yokken de ilerlesin (gecenin sonunda tehditler üst üste biner)
+	void SetIgnoreChaos(bool bIgnore) { bIgnoreChaos = bIgnore; }
+	bool IsAtWindow() const { return bAtWindow && State != ENLDrownedState::Waiting; }
+	// Kuşatmada kaç kamera kaldı (0 = pencerede / kuşatma yok)
+	int32 GetStagesLeft() const { return SiegeCams.Num(); }
 	bool IsScriptIdle() const;
 	int32 GetRepelCount() const { return RepelCount; }
 	// Test: hemen bir kamerada belir (Index < 0: rastgele)

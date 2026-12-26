@@ -188,7 +188,7 @@ void ANLLurker::Tick(float DeltaSeconds)
 			if (bWaitForOtherThreats)
 			{
 				bool bDrowned = false;
-				for (TActorIterator<ANLDrownedDirector> It(GetWorld()); It; ++It) bDrowned |= It->IsAtCamera();
+				for (TActorIterator<ANLDrownedDirector> It(GetWorld()); It; ++It) bDrowned |= !bAllowOverlap && It->IsAtCamera();
 				if (bDrowned || IsOtherThreatActive()) { StateTimer = 2.f; break; }
 			}
 			AppearNow();
@@ -310,7 +310,7 @@ bool ANLLurker::PlaceAtCamera(int32 CamIndex, int32 Side, bool bAnyHeight)
 
 bool ANLLurker::IsOtherThreatActive() const
 {
-	for (TActorIterator<ANLRunner> It(GetWorld()); It; ++It) { if (It->IsChasing()) return true; }
+	for (TActorIterator<ANLRunner> It(GetWorld()); It; ++It) { if (It->IsVisitingHouse() || (!bAllowOverlap && It->IsChasing())) return true; }
 	for (TActorIterator<ANLMotherHouse> It(GetWorld()); It; ++It)
 	{
 		if (It->GetState() == ENLMotherState::Crying || It->GetState() == ENLMotherState::Attacking) return true;

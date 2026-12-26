@@ -78,6 +78,9 @@ protected:
 	// Işık sönünce tuşun geri dönmesine kadar (sn)
 	UPROPERTY(EditAnywhere, Category = "NL|Timing") float ReleaseDelay = 0.15f;
 
+	// Dış lambanın ortak hatta bindirdiği yük (0-1). Yalnız sıralı gecelerde.
+	UPROPERTY(EditAnywhere, Category = "NL|WallSwitch") float LampLoad = 0.2f;
+
 	// Tuşun basılı açısı (derece) ve hareket süreleri
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") float PressedAngle = 9.f;
 	UPROPERTY(EditAnywhere, Category = "NL|Animation") float PressTime = 0.06f;

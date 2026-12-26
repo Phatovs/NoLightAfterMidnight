@@ -3,6 +3,8 @@
 #include "NLRepelLamp.h"
 #include "NLPlayerCharacter.h"
 #include "NLPowerConsumerComponent.h"
+#include "NLPowerSubsystem.h"
+#include "NLRunner.h"
 #include "Components/StaticMeshComponent.h"
 #include "Components/BoxComponent.h"
 #include "Engine/StaticMesh.h"
@@ -131,6 +133,7 @@ void ANLWallSwitch::Press()
 {
 	if (Phase != ENLWallSwitchPhase::Idle) return;
 	UGameplayStatics::PlaySoundAtLocation(this, ClickOnSound, Rocker->GetComponentLocation());
+	ANLRunner::MakeNoise(this, GetActorLocation(), 300.f);
 	TargetAngle = PressedAngle;
 	if (PowerConsumer->IsPowered() && Lamps.Num() > 0)
 	{
@@ -172,6 +175,7 @@ void ANLWallSwitch::Tick(float DeltaSeconds)
 			break;
 		}
 		for (ANLRepelLamp* L : Lamps) { if (L) L->Fire(LightDuration); }
+		if (UNLPowerSubsystem* Power = GetWorld()->GetSubsystem<UNLPowerSubsystem>()) Power->AddLoad(LampLoad);
 		SetPhase(ENLWallSwitchPhase::Lit, LightDuration);
 		break;
 	case ENLWallSwitchPhase::Lit:

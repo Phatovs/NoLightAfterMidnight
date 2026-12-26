@@ -70,6 +70,9 @@ public:
 	// Ses (ana ses), parlaklık: her level açılışında ve ayar değişince
 	void ApplySettings(const UObject* WorldContext);
 
+	// İpuçları yalnız ilk seferinde görünür: yazı -> kaç sn gösterildi (yeni oyunda sıfırlanır)
+	TMap<FString, float> HintsShown;
+
 	float GetAmbienceVolume() const { return Settings ? Settings->AmbienceVolume : 1.f; }
 
 	// Grafik (motorun GameUserSettings'i)

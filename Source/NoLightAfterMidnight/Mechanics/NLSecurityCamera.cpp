@@ -7,6 +7,8 @@
 #include "EngineUtils.h"
 #include "NavigationSystem.h"
 #include "NLPowerConsumerComponent.h"
+#include "NLPowerSubsystem.h"
+#include "NLRunner.h"
 #include "Components/SceneCaptureComponent2D.h"
 #include "Components/SpotLightComponent.h"
 #include "Components/StaticMeshComponent.h"
@@ -416,6 +418,9 @@ bool ANLSecurityCamera::Flash()
 	// Oyuncu masada, kamera uzakta: ses monitör hoparlöründen gelir gibi 2D çalınır
 	UGameplayStatics::PlaySound2D(this, FlashSound);
 	OnFlashed.Broadcast(this);
+	// Patlama kameranın olduğu yerden duyulur: kör Koşucu'yu oraya çeker
+	ANLRunner::MakeNoise(this, GetActorLocation(), 2600.f, true);
+	if (UNLPowerSubsystem* Power = GetWorld()->GetSubsystem<UNLPowerSubsystem>()) Power->AddLoad(FlashLoad);
 	return true;
 }
 
